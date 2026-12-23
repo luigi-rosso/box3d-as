@@ -606,7 +606,7 @@ function b3LaneExchange(part: b3LanePartition, exchanges: Array<SharedRegion>, c
 
 	let ticks = b3LaneNow();
 	let epoch = part.epoch;
-	let tableOffset = X_TABLE + 8 * (epoch - part.epochBase);
+	let tableOffset: u32 = X_TABLE + 8 * (epoch - part.epochBase);
 	let states = b3ArrayData(part.context.states);
 	let stateSize = sizeof<b3BodyState>();
 	let v = offsetof<b3BodyState>("linearVelocity");
