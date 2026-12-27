@@ -27,6 +27,7 @@ import {
 	b3ComputeCosSin,
 	b3DefaultDistanceJointDef,
 	b3CreateFilterJoint,
+	b3CreateGridMesh,
 	b3CreateHeightFieldShape,
 	b3CreateHullShape,
 	b3CreateMeshShape,
@@ -34,6 +35,7 @@ import {
 	b3CreateRock,
 	b3CreateSphereShape,
 	b3CreateSphericalJoint,
+	b3CreateTorusMesh,
 	b3CreateWave,
 	b3CreateWaveMesh,
 	b3CreateWorld,
@@ -101,6 +103,7 @@ import {
 	b3_nullJointId,
 	b3_revoluteJoint,
 	b3_sphericalJoint,
+	b3_staticBody,
 	b3CompoundCapsuleDef,
 	b3CompoundData,
 	b3CompoundDef,
@@ -125,6 +128,8 @@ import {
 export const SCENE_MOVER_PLANE_CAPACITY: i32 = 8;
 export const SCENE_SUBSTEP_COUNT: i32 = 4;
 export const SCENE_QUERY_MOVER_COUNT: i32 = 8;
+const SCENE_RAIN_GRID_COUNT: i32 = 5;
+const SCENE_RAIN_GROUP_SIZE: i32 = 3;
 
 // Query kinds timed and hashed by the village and queries scenes
 export const SCENE_QUERY_RAY: i32 = 0;
@@ -167,6 +172,7 @@ export class Scene {
 
 	mesh: b3MeshData? = null;
 	heightField: b3HeightFieldData? = null;
+	torusMesh: b3MeshData? = null;
 	bulletId: b3BodyId = b3BodyId();
 
 	hasMover: bool = false;
@@ -185,6 +191,11 @@ export class Scene {
 	queryHash: Uint32Array = new Uint32Array(SCENE_QUERY_KIND_COUNT);
 	queryHits: Int32Array = new Int32Array(SCENE_QUERY_KIND_COUNT);
 	queryNested: bool = false;
+
+	// Rain scene, the first body of each group
+	rainBodies: Int32Array = new Int32Array(SCENE_RAIN_GRID_COUNT * SCENE_RAIN_GRID_COUNT);
+	rainColumnCount: i32 = 0;
+	rainColumnIndex: i32 = 0;
 }
 
 const s_sceneNames: StaticArray<string> = [
@@ -201,6 +212,8 @@ const s_sceneNames: StaticArray<string> = [
 	"mesh_drop",
 	"village",
 	"queries",
+	"joint_grid",
+	"rain",
 ];
 
 export function Scene_GetCount(): i32 {
@@ -2086,6 +2099,123 @@ function CreatePlankPile(scene: Scene): void {
 	}
 }
 
+// shared/benchmarks.c CreateJointGrid at release size
+function CreateJointGrid(scene: Scene): void {
+	b3World_EnableSleeping(scene.worldId, false);
+
+	let n = 100;
+
+	let shapeDef = b3DefaultShapeDef();
+	shapeDef.filter.categoryBits = 2;
+	shapeDef.filter.maskBits = 0xfffffffd;
+
+	let sphere = b3Sphere(b3Vec3(0.0, 0.0, 0.0), 0.4);
+
+	let jointDef = b3DefaultSphericalJointDef();
+	let bodyDef = b3DefaultBodyDef();
+	bodyDef.enableSleep = false;
+
+	let index = 0;
+	for (let k = 0; k < n; ++k) {
+		for (let i = 0; i < n; ++i) {
+			bodyDef.type = i == 0 ? b3_staticBody : b3_dynamicBody;
+			bodyDef.position = b3Vec3(<f32>k, -<f32>i, 0.0);
+			let body = Scene_AddBody(scene, bodyDef);
+
+			b3CreateSphereShape(body, shapeDef, sphere);
+
+			if (i > 0) {
+				jointDef.base.bodyIdA = scene.bodies[index - 1];
+				jointDef.base.bodyIdB = body;
+				jointDef.base.localFrameA.p = b3Vec3(0.0, -0.5, 0.0);
+				jointDef.base.localFrameB.p = b3Vec3(0.0, 0.5, 0.0);
+				b3CreateSphericalJoint(scene.worldId, jointDef);
+			}
+
+			if (k > 0) {
+				jointDef.base.bodyIdA = scene.bodies[index - n];
+				jointDef.base.bodyIdB = body;
+				jointDef.base.localFrameA.p = b3Vec3(0.5, 0.0, 0.0);
+				jointDef.base.localFrameB.p = b3Vec3(-0.5, 0.0, 0.0);
+				b3CreateSphericalJoint(scene.worldId, jointDef);
+			}
+
+			index += 1;
+		}
+	}
+}
+
+const s_rainGridSize: f32 = 15.0;
+
+// shared/benchmarks.c CreateRain on a 5 x 5 grid (release: 10 x 10)
+function CreateRain(scene: Scene): void {
+	scene.mesh = b3CreateGridMesh(8, 8, s_rainGridSize / 8.0, 1, true);
+	scene.torusMesh = b3CreateTorusMesh(16, 16, 0.25 * s_rainGridSize, 1.0);
+
+	let span: f32 = s_rainGridSize * <f32>SCENE_RAIN_GRID_COUNT;
+	let bodyDef = b3DefaultBodyDef();
+	let shapeDef = b3DefaultShapeDef();
+
+	bodyDef.position.x = -0.5 * span + 0.5 * s_rainGridSize;
+	for (let i = 0; i < SCENE_RAIN_GRID_COUNT; ++i) {
+		bodyDef.position.z = -0.5 * span + 0.5 * s_rainGridSize;
+		for (let j = 0; j < SCENE_RAIN_GRID_COUNT; ++j) {
+			let body = Scene_AddBody(scene, bodyDef);
+			b3CreateMeshShape(body, shapeDef, scene.mesh!, b3Vec3_one);
+			b3CreateMeshShape(body, shapeDef, scene.torusMesh!, b3Vec3_one);
+
+			bodyDef.position.z += s_rainGridSize;
+		}
+
+		bodyDef.position.x += s_rainGridSize;
+	}
+}
+
+function Scene_CreateRainGroup(scene: Scene, rowIndex: i32, columnIndex: i32): void {
+	let groupIndex = rowIndex * SCENE_RAIN_GRID_COUNT + columnIndex;
+	scene.rainBodies[groupIndex] = scene.bodyCount;
+
+	let span: f32 = <f32>SCENE_RAIN_GRID_COUNT * s_rainGridSize;
+
+	let position = b3Vec3();
+	position.x = -0.5 * span + s_rainGridSize * (<f32>columnIndex + 0.5);
+	position.y = 20.0;
+	position.z = -0.5 * span + s_rainGridSize * (<f32>rowIndex + 0.5);
+
+	for (let i = 0; i < SCENE_RAIN_GROUP_SIZE; ++i) {
+		Scene_CreateHuman(scene, position, 5.0, 1.0, 0.7, groupIndex);
+		position.x += 0.75;
+	}
+}
+
+// Destroying the bodies takes their joints with them, upstream destroys the joints first
+function Scene_DestroyRainGroup(scene: Scene, rowIndex: i32, columnIndex: i32): void {
+	let first = scene.rainBodies[rowIndex * SCENE_RAIN_GRID_COUNT + columnIndex];
+	for (let i = 0; i < SCENE_RAIN_GROUP_SIZE * bone_count; ++i) {
+		b3DestroyBody(scene.bodies[first + i]);
+	}
+}
+
+// shared/benchmarks.c StepRain
+function Scene_StepRain(scene: Scene, stepIndex: i32): void {
+	if ((stepIndex & 0x2f) != 0) {
+		return;
+	}
+
+	if (scene.rainColumnCount < SCENE_RAIN_GRID_COUNT) {
+		for (let i = 0; i < SCENE_RAIN_GRID_COUNT; ++i) {
+			Scene_CreateRainGroup(scene, i, scene.rainColumnCount);
+		}
+		scene.rainColumnCount += 1;
+	} else {
+		for (let i = 0; i < SCENE_RAIN_GRID_COUNT; ++i) {
+			Scene_DestroyRainGroup(scene, i, scene.rainColumnIndex);
+			Scene_CreateRainGroup(scene, i, scene.rainColumnIndex);
+		}
+		scene.rainColumnIndex = (scene.rainColumnIndex + 1) % SCENE_RAIN_GRID_COUNT;
+	}
+}
+
 export function Scene_Create(scene: Scene, name: string, workerCount: i32): bool {
 	scene.name = name;
 	scene.bulletId = b3_nullBodyId;
@@ -2120,6 +2250,10 @@ export function Scene_Create(scene: Scene, name: string, workerCount: i32): bool
 		CreateVillage(scene);
 	} else if (name == "queries") {
 		CreateQueries(scene);
+	} else if (name == "joint_grid") {
+		CreateJointGrid(scene);
+	} else if (name == "rain") {
+		CreateRain(scene);
 	} else {
 		b3DestroyWorld(scene.worldId);
 		scene.worldId = b3WorldId();
@@ -2145,6 +2279,8 @@ export function Scene_Step(scene: Scene, stepIndex: i32): void {
 		Scene_StepVillage(scene, stepIndex);
 	} else if (scene.name == "queries") {
 		Scene_StepQueries(scene, stepIndex, timeStep);
+	} else if (scene.name == "rain") {
+		Scene_StepRain(scene, stepIndex);
 	}
 
 	b3World_Step(scene.worldId, timeStep, SCENE_SUBSTEP_COUNT);
@@ -2157,6 +2293,11 @@ export function Scene_Destroy(scene: Scene): void {
 	if (scene.mesh != null) {
 		b3DestroyMesh(scene.mesh!);
 		scene.mesh = null;
+	}
+
+	if (scene.torusMesh != null) {
+		b3DestroyMesh(scene.torusMesh!);
+		scene.torusMesh = null;
 	}
 
 	if (scene.heightField != null) {

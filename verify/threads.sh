@@ -25,14 +25,14 @@ for a in "$@"; do
 done
 if [ ${#scenes[@]} -eq 0 ]; then
 	scenes=(pyramid card_house chains capsule_mesh heightfield bullets mover plank_pile queries)
-	[ $large -eq 1 ] && scenes+=(large_pyramid many_bodies mesh_drop village)
+	[ $large -eq 1 ] && scenes+=(large_pyramid many_bodies mesh_drop village joint_grid rain)
 fi
 
 scene_define() {
 	case $1 in
 		pyramid) echo 0 ;; large_pyramid) echo 1 ;; many_bodies) echo 2 ;; chains) echo 3 ;; plank_pile) echo 4 ;;
 		mesh_drop) echo 5 ;; village) echo 6 ;; queries) echo 7 ;; capsule_mesh) echo 8 ;; heightfield) echo 9 ;;
-		mover) echo 10 ;; card_house) echo 11 ;; bullets) echo 12 ;;
+		mover) echo 10 ;; card_house) echo 11 ;; bullets) echo 12 ;; joint_grid) echo 13 ;; rain) echo 14 ;;
 	esac
 }
 

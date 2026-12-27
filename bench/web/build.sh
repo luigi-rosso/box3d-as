@@ -46,7 +46,7 @@ fi
 as_build() {
 	local name=$1
 	shift
-	RASC_WASM_OPT="$WASM_OPT" "$RASC" "$here/as/web.as" --path "$AS_STD" --lib "$AS_STD/assembly" \
+	RASC_WASM_OPT="$WASM_OPT" "$RASC" "$here/as/web.as" --root "$root" --path "$AS_STD" --lib "$AS_STD/assembly" \
 		--runtime frame -O2 --dangerously-fast --no-throw-messages --release "$@" -o "$out/$name.wasm"
 }
 

@@ -17,6 +17,8 @@ enum
 	SCENE_MOVER_PLANE_CAPACITY = 8,
 	SCENE_SUBSTEP_COUNT = 4,
 	SCENE_QUERY_MOVER_COUNT = 8,
+	SCENE_RAIN_GRID_COUNT = 5,
+	SCENE_RAIN_GROUP_SIZE = 3,
 };
 
 // Query kinds timed and hashed by the village and queries scenes
@@ -66,6 +68,7 @@ typedef struct Scene
 
 	b3MeshData* mesh;
 	b3HeightFieldData* heightField;
+	b3MeshData* torusMesh;
 	b3BodyId bulletId;
 
 	bool hasMover;
@@ -84,6 +87,11 @@ typedef struct Scene
 	uint32_t queryHash[SCENE_QUERY_KIND_COUNT];
 	int queryHits[SCENE_QUERY_KIND_COUNT];
 	bool queryNested;
+
+	// Rain scene, the first body of each group
+	int rainBodies[SCENE_RAIN_GRID_COUNT * SCENE_RAIN_GRID_COUNT];
+	int rainColumnCount;
+	int rainColumnIndex;
 } Scene;
 
 int Scene_GetCount( void );

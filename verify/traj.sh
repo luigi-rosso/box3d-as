@@ -21,7 +21,7 @@ for a in "$@"; do
 done
 if [ ${#scenes[@]} -eq 0 ]; then
 	scenes=(pyramid card_house chains capsule_mesh heightfield bullets mover plank_pile queries)
-	[ $large -eq 1 ] && scenes+=(large_pyramid many_bodies mesh_drop village)
+	[ $large -eq 1 ] && scenes+=(large_pyramid many_bodies mesh_drop village joint_grid rain)
 fi
 
 if [ "${NATIVE:-0}" = "1" ]; then
@@ -30,13 +30,13 @@ if [ "${NATIVE:-0}" = "1" ]; then
 		steps=300
 		case $s in
 			large_pyramid) steps=200 ;; heightfield) steps=400 ;; bullets) steps=150 ;; many_bodies) steps=100 ;;
-			mesh_drop) steps=120 ;; village) steps=120 ;;
+			mesh_drop) steps=120 ;; village) steps=120 ;; joint_grid) steps=100 ;; rain) steps=400 ;;
 		esac
 		"$here/scenes/bin/traj_scalar" "$s" $steps 1 "$out/${s}_scalar_w1.bin" > /dev/null || exit 2
 	done
 fi
 
-if ! "$RASC" "$here/scenes/traj.as" --path "$AS_STD" --lib "$AS_STD/assembly" --runtime frame \
+if ! "$RASC" "$here/scenes/traj.as" --root "$here/.." --path "$AS_STD" --lib "$AS_STD/assembly" --runtime frame \
 		$RASC_FLAGS -o "$wasm"; then
 	echo "rasc failed"
 	exit 2

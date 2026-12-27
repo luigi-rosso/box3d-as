@@ -32,7 +32,7 @@ if grep -q "export function b3Solve(" "$solver"; then
 fi
 printf '\nexport function b3Solve(world: b3World, stepContext: b3StepContext): void {}\n' >> "$solver"
 
-"$RASC" "$work/verify/as/contact.as" --path "$AS_STD" --lib "$AS_STD/assembly" --runtime frame \
+"$RASC" "$work/verify/as/contact.as" --root "$work" --path "$AS_STD" --lib "$AS_STD/assembly" --runtime frame \
   $RASC_FLAGS -o out/contact_collide.wasm
 
 WASM="$here/out/contact_collide.wasm" VECTORS="$here/vectors/contact_collide.txt" CONTACT_SCENES=4 node contact.mjs

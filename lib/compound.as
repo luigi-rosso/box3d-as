@@ -199,7 +199,7 @@ export function b3BuildCompoundChildMeshes(compound: b3CompoundData): void {
 	for (let i = 0; i < count; ++i) {
 		let compoundMesh = b3GetCompoundMesh(compound, i);
 		meshes[i] = new b3Mesh(compoundMesh.meshData!, compoundMesh.scale);
-		materials[i] = compoundMesh.materialIndices;
+		materials[i] = compoundMesh.materialIndices!;
 	}
 	compound.childMeshes = meshes;
 	compound.childMeshMaterials = materials;

@@ -14,7 +14,7 @@
 static const char* s_sceneNames[] = {
 	"pyramid",	   "large_pyramid", "card_house", "chains",		 "capsule_mesh",
 	"heightfield", "bullets",		"mover",	  "many_bodies", "plank_pile",
-	"mesh_drop",   "village",		"queries",
+	"mesh_drop",   "village",		"queries",	  "joint_grid",	 "rain",
 };
 
 int Scene_GetCount( void )
@@ -2131,6 +2131,142 @@ static void Scene_StepQueries( Scene* scene, int stepIndex, float timeStep )
 	}
 }
 
+// shared/benchmarks.c CreateJointGrid at release size
+static void CreateJointGrid( Scene* scene )
+{
+	b3World_EnableSleeping( scene->worldId, false );
+
+	int n = 100;
+
+	b3ShapeDef shapeDef = b3DefaultShapeDef();
+	shapeDef.filter.categoryBits = 2;
+	shapeDef.filter.maskBits = ~2u;
+
+	b3Sphere sphere = { { 0.0f, 0.0f, 0.0f }, 0.4f };
+
+	b3SphericalJointDef jointDef = b3DefaultSphericalJointDef();
+	b3BodyDef bodyDef = b3DefaultBodyDef();
+	bodyDef.enableSleep = false;
+
+	int index = 0;
+	for ( int k = 0; k < n; ++k )
+	{
+		for ( int i = 0; i < n; ++i )
+		{
+			bodyDef.type = i == 0 ? b3_staticBody : b3_dynamicBody;
+			bodyDef.position = (b3Pos){ (float)k, -(float)i, 0.0f };
+			b3BodyId body = Scene_AddBody( scene, &bodyDef );
+
+			b3CreateSphereShape( body, &shapeDef, &sphere );
+
+			if ( i > 0 )
+			{
+				jointDef.base.bodyIdA = scene->bodies[index - 1];
+				jointDef.base.bodyIdB = body;
+				jointDef.base.localFrameA.p = (b3Vec3){ 0.0f, -0.5f, 0.0f };
+				jointDef.base.localFrameB.p = (b3Vec3){ 0.0f, 0.5f, 0.0f };
+				b3CreateSphericalJoint( scene->worldId, &jointDef );
+			}
+
+			if ( k > 0 )
+			{
+				jointDef.base.bodyIdA = scene->bodies[index - n];
+				jointDef.base.bodyIdB = body;
+				jointDef.base.localFrameA.p = (b3Vec3){ 0.5f, 0.0f, 0.0f };
+				jointDef.base.localFrameB.p = (b3Vec3){ -0.5f, 0.0f, 0.0f };
+				b3CreateSphericalJoint( scene->worldId, &jointDef );
+			}
+
+			index += 1;
+		}
+	}
+}
+
+static const float s_rainGridSize = 15.0f;
+
+// shared/benchmarks.c CreateRain on a 5 x 5 grid (release: 10 x 10)
+static void CreateRain( Scene* scene )
+{
+	scene->mesh = b3CreateGridMesh( 8, 8, s_rainGridSize / 8.0f, 1, true );
+	scene->torusMesh = b3CreateTorusMesh( 16, 16, 0.25f * s_rainGridSize, 1.0f );
+
+	float span = s_rainGridSize * (float)SCENE_RAIN_GRID_COUNT;
+	b3BodyDef bodyDef = b3DefaultBodyDef();
+	b3ShapeDef shapeDef = b3DefaultShapeDef();
+
+	bodyDef.position.x = -0.5f * span + 0.5f * s_rainGridSize;
+	for ( int i = 0; i < SCENE_RAIN_GRID_COUNT; ++i )
+	{
+		bodyDef.position.z = -0.5f * span + 0.5f * s_rainGridSize;
+		for ( int j = 0; j < SCENE_RAIN_GRID_COUNT; ++j )
+		{
+			b3BodyId body = Scene_AddBody( scene, &bodyDef );
+			b3CreateMeshShape( body, &shapeDef, scene->mesh, b3Vec3_one );
+			b3CreateMeshShape( body, &shapeDef, scene->torusMesh, b3Vec3_one );
+
+			bodyDef.position.z += s_rainGridSize;
+		}
+
+		bodyDef.position.x += s_rainGridSize;
+	}
+}
+
+static void Scene_CreateRainGroup( Scene* scene, int rowIndex, int columnIndex )
+{
+	int groupIndex = rowIndex * SCENE_RAIN_GRID_COUNT + columnIndex;
+	scene->rainBodies[groupIndex] = scene->bodyCount;
+
+	float span = (float)SCENE_RAIN_GRID_COUNT * s_rainGridSize;
+
+	b3Pos position;
+	position.x = -0.5f * span + s_rainGridSize * ( (float)columnIndex + 0.5f );
+	position.y = 20.0f;
+	position.z = -0.5f * span + s_rainGridSize * ( (float)rowIndex + 0.5f );
+
+	for ( int i = 0; i < SCENE_RAIN_GROUP_SIZE; ++i )
+	{
+		Scene_CreateHuman( scene, position, 5.0f, 1.0f, 0.7f, groupIndex );
+		position.x += 0.75f;
+	}
+}
+
+// Destroying the bodies takes their joints with them, upstream destroys the joints first
+static void Scene_DestroyRainGroup( Scene* scene, int rowIndex, int columnIndex )
+{
+	int first = scene->rainBodies[rowIndex * SCENE_RAIN_GRID_COUNT + columnIndex];
+	for ( int i = 0; i < SCENE_RAIN_GROUP_SIZE * bone_count; ++i )
+	{
+		b3DestroyBody( scene->bodies[first + i] );
+	}
+}
+
+// shared/benchmarks.c StepRain
+static void Scene_StepRain( Scene* scene, int stepIndex )
+{
+	if ( ( stepIndex & 0x2F ) != 0 )
+	{
+		return;
+	}
+
+	if ( scene->rainColumnCount < SCENE_RAIN_GRID_COUNT )
+	{
+		for ( int i = 0; i < SCENE_RAIN_GRID_COUNT; ++i )
+		{
+			Scene_CreateRainGroup( scene, i, scene->rainColumnCount );
+		}
+		scene->rainColumnCount += 1;
+	}
+	else
+	{
+		for ( int i = 0; i < SCENE_RAIN_GRID_COUNT; ++i )
+		{
+			Scene_DestroyRainGroup( scene, i, scene->rainColumnIndex );
+			Scene_CreateRainGroup( scene, i, scene->rainColumnIndex );
+		}
+		scene->rainColumnIndex = ( scene->rainColumnIndex + 1 ) % SCENE_RAIN_GRID_COUNT;
+	}
+}
+
 bool Scene_Create( Scene* scene, const char* name, int workerCount )
 {
 	memset( scene, 0, sizeof( Scene ) );
@@ -2193,6 +2329,14 @@ bool Scene_Create( Scene* scene, const char* name, int workerCount )
 	{
 		CreateQueries( scene );
 	}
+	else if ( strcmp( name, "joint_grid" ) == 0 )
+	{
+		CreateJointGrid( scene );
+	}
+	else if ( strcmp( name, "rain" ) == 0 )
+	{
+		CreateRain( scene );
+	}
 	else
 	{
 		b3DestroyWorld( scene->worldId );
@@ -2225,6 +2369,10 @@ void Scene_Step( Scene* scene, int stepIndex )
 	{
 		Scene_StepQueries( scene, stepIndex, timeStep );
 	}
+	else if ( strcmp( scene->name, "rain" ) == 0 )
+	{
+		Scene_StepRain( scene, stepIndex );
+	}
 
 	b3World_Step( scene->worldId, timeStep, SCENE_SUBSTEP_COUNT );
 }
@@ -2238,6 +2386,12 @@ void Scene_Destroy( Scene* scene )
 	{
 		b3DestroyMesh( scene->mesh );
 		scene->mesh = NULL;
+	}
+
+	if ( scene->torusMesh != NULL )
+	{
+		b3DestroyMesh( scene->torusMesh );
+		scene->torusMesh = NULL;
 	}
 
 	if ( scene->heightField != NULL )
