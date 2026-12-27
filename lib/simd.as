@@ -985,6 +985,25 @@ export {
 	}
 }
 
+@inline export function b3LaneI32L<T>(a: T, lane: i32): i32 {
+	return reinterpret<i32>(b3LaneL<T>(a, lane));
+}
+
+// The lane with the greatest value, the lowest index among equals; v128 only
+@inline export function b3FirstMaxLane<T>(values: T, indices: T): i32 {
+	let max = f32x4.pmax(values, v128.shuffle<f32>(values, values, 2, 3, 0, 1));
+	max = f32x4.pmax(max, v128.shuffle<f32>(max, max, 1, 0, 3, 2));
+	let lanes = i32x4.bitmask(f32x4.eq(values, max));
+	let best = ctz(lanes);
+	for (lanes &= lanes - 1; lanes != 0; lanes &= lanes - 1) {
+		let lane = ctz(lanes);
+		if (b3LaneI32L<T>(indices, lane) < b3LaneI32L<T>(indices, best)) {
+			best = lane;
+		}
+	}
+	return best;
+}
+
 @inline export function b3AddL<T>(a: T, b: T): T {
 	if (isFloat<T>()) {
 		return a + b;

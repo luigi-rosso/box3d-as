@@ -114,7 +114,9 @@ import { b3MakeSegmentProxy, b3SetProxy, b3ShapeCast, b3ShapeDistance } from "./
 import {
 	b3AddW4,
 	b3BlendW4,
+	b3FirstMaxLane,
 	b3GreaterThanW4,
+	b3LaneI32L,
 	b3LoadW4,
 	b3MulW4,
 	b3SetW4,
@@ -1624,6 +1626,7 @@ function b3UpdateHullEdgeCosines(hull: b3HullData): void {
 	}
 }
 
+@unchecked
 export function b3FindHullSupportVertex(hull: b3HullData, direction: b3Vec3): i32 {
 	let bestIndex = B3_NULL_INDEX;
 	let bestDot = -FLT_MAX;
@@ -1634,6 +1637,30 @@ export function b3FindHullSupportVertex(hull: b3HullData, direction: b3Vec3): i3
 	let soaVertexCount = b3GetHullSoaStride(vertexCount);
 	let vy = soaVertexCount;
 	let vz = vy + soaVertexCount;
+
+	if (ASC_FEATURE_SIMD) {
+		let x = f32x4.splat(direction.x);
+		let y = f32x4.splat(direction.y);
+		let z = f32x4.splat(direction.z);
+		let rowX = changetype<usize>(soa);
+		let rowY = rowX + <usize>vy * 4;
+		let rowZ = rowX + <usize>vz * 4;
+		let indices = i32x4.replace_lane(i32x4.replace_lane(i32x4.replace_lane(i32x4.splat(0), 1, 1), 2, 2), 3, 3);
+		let best = f32x4.splat(-FLT_MAX);
+		let bestIndices = i32x4.splat(B3_NULL_INDEX);
+		for (let i = 0; i < vertexCount; i += 4) {
+			let offset = <usize>i * 4;
+			let dot = f32x4.add(
+				f32x4.add(f32x4.mul(x, v128.load(rowX + offset)), f32x4.mul(y, v128.load(rowY + offset))),
+				f32x4.mul(z, v128.load(rowZ + offset)),
+			);
+			let better = f32x4.gt(dot, best);
+			best = v128.bitselect(dot, best, better);
+			bestIndices = v128.bitselect(indices, bestIndices, better);
+			indices = i32x4.add(indices, i32x4.splat(4));
+		}
+		return b3LaneI32L<v128>(bestIndices, b3FirstMaxLane<v128>(best, bestIndices));
+	}
 
 	let dx = b3SplatW4(direction.x);
 	let dy = b3SplatW4(direction.y);

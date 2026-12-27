@@ -148,6 +148,7 @@ export function b3FlipPair(pair: b3FeaturePair): b3FeaturePair {
 }
 
 // C takes out and polygon pointers; both are clip buffers of at least the count it writes
+@unchecked
 export function b3ClipPolygon(
 	out: StaticArray<b3ClipVertex>,
 	polygon: StaticArray<b3ClipVertex>,
@@ -158,51 +159,43 @@ export function b3ClipPolygon(
 ): i32 {
 	if (B3_ASSERT_ENABLED) B3_ASSERT(count >= 3);
 
-	let vertex1 = polygon[count - 1];
-	let distance1 = b3PlaneSeparation(clipPlane, vertex1.position);
-	let outCount = 0;
+	let base = changetype<usize>(polygon);
+	let end = base + <usize>count * sizeof<b3ClipVertex>();
+	let output = changetype<usize>(out);
+	let vertex1 = end - sizeof<b3ClipVertex>();
+	let distance1 = b3PlaneSeparation(clipPlane, load<b3Vec3>(vertex1));
 
-	for (let index = 0; index < count; ++index) {
-		let vertex2 = polygon[index];
-		let distance2 = b3PlaneSeparation(clipPlane, vertex2.position);
+	for (let vertex2 = base; vertex2 < end; vertex2 += sizeof<b3ClipVertex>()) {
+		let distance2 = b3PlaneSeparation(clipPlane, load<b3Vec3>(vertex2));
 
 		// Clip edge against plane (Sutherland-Hodgman clipping)
-		if (distance1 <= 0.0 && distance2 <= 0.0) {
-			// Both vertices are behind the plane - keep vertex2
-			out[outCount] = vertex2;
-			outCount += 1;
-		} else if (distance1 <= 0.0 && distance2 > 0.0) {
-			// Vertex1 is behind of the plane, vertex2 is in front -> intersection point
+		if ((distance1 <= 0.0 && distance2 > 0.0) || (distance2 <= 0.0 && distance1 > 0.0)) {
+			// One vertex is behind of the plane, the other in front -> intersection point
 			let fraction = distance1 / (distance1 - distance2);
-			let position = b3MulAdd(vertex1.position, fraction, b3Sub(vertex2.position, vertex1.position));
+			let position1 = load<b3Vec3>(vertex1);
+			let position = b3MulAdd(position1, fraction, b3Sub(load<b3Vec3>(vertex2), position1));
+			store<b3Vec3>(output, position);
+			store<f32>(output + offsetof<b3ClipVertex>("separation"), b3PlaneSeparation(refPlane, position));
 
-			// Keep intersection point and adjust outgoing edge
-			let vertex: b3ClipVertex;
-			vertex.position = position;
-			vertex.separation = b3PlaneSeparation(refPlane, position);
-			vertex.pair = vertex2.pair;
-			vertex.pair.owner2 = <u8>b3_featureShapeA;
-			vertex.pair.index2 = <u8>edge;
-			out[outCount] = vertex;
-			outCount += 1;
-		} else if (distance2 <= 0.0 && distance1 > 0.0) {
-			// Vertex1 is in front, vertex2 is behind of the plane, -> intersection point
-			let fraction = distance1 / (distance1 - distance2);
-			let position = b3MulAdd(vertex1.position, fraction, b3Sub(vertex2.position, vertex1.position));
+			// Adjust the outgoing edge when leaving, the incoming edge when entering
+			let pair = load<b3FeaturePair>((distance2 > 0.0 ? vertex2 : vertex1) + offsetof<b3ClipVertex>("pair"));
+			if (distance2 > 0.0) {
+				pair.owner2 = <u8>b3_featureShapeA;
+				pair.index2 = <u8>edge;
+			} else {
+				pair.owner1 = <u8>b3_featureShapeA;
+				pair.index1 = <u8>edge;
+			}
+			store<b3FeaturePair>(output + offsetof<b3ClipVertex>("pair"), pair);
+			output += sizeof<b3ClipVertex>();
+		}
 
-			// Keep intersection point and adjust incoming edge
-			let vertex: b3ClipVertex;
-			vertex.position = position;
-			vertex.separation = b3PlaneSeparation(refPlane, position);
-			vertex.pair = vertex1.pair;
-			vertex.pair.owner1 = <u8>b3_featureShapeA;
-			vertex.pair.index1 = <u8>edge;
-			out[outCount] = vertex;
-			outCount += 1;
-
-			// And also keep vertex2
-			out[outCount] = vertex2;
-			outCount += 1;
+		if (distance2 <= 0.0 && (distance1 <= 0.0 || distance1 > 0.0)) {
+			// Vertex2 is behind of the plane - keep it
+			store<u64>(output, load<u64>(vertex2));
+			store<u64>(output + 8, load<u64>(vertex2 + 8));
+			store<u32>(output + 16, load<u32>(vertex2 + 16));
+			output += sizeof<b3ClipVertex>();
 		}
 
 		// Keep vertex2 as starting vertex for next edge
@@ -210,5 +203,5 @@ export function b3ClipPolygon(
 		distance1 = distance2;
 	}
 
-	return outCount;
+	return <i32>((output - changetype<usize>(out)) / sizeof<b3ClipVertex>());
 }

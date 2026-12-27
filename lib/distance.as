@@ -37,7 +37,7 @@ import {
 	b3Vec3,
 	b3Vec3_zero,
 } from "./math_functions";
-import { b3LaneL } from "./simd";
+import { b3FirstMaxLane, b3LaneI32L } from "./simd";
 import { b3Blend3, b3ScalarTripleProduct } from "./math_internal";
 import {
 	b3CastOutput,
@@ -124,17 +124,7 @@ function b3GetPointSupportWide(points: StaticArray<b3Vec3>, count: i32, axis: b3
 			bestIndex = v128.bitselect(i32x4.add(i32x4.splat(first), lanes), bestIndex, better);
 		}
 
-		let maxIndex = i32x4.extract_lane(bestIndex, 0);
-		let maxProjection = f32x4.extract_lane(best, 0);
-		for (let lane = 1; lane < 4; ++lane) {
-			let projection = b3LaneL<v128>(best, lane);
-			let index = lane == 1 ? i32x4.extract_lane(bestIndex, 1) : lane == 2 ? i32x4.extract_lane(bestIndex, 2) : i32x4.extract_lane(bestIndex, 3);
-			if (projection > maxProjection || (projection == maxProjection && index < maxIndex)) {
-				maxProjection = projection;
-				maxIndex = index;
-			}
-		}
-		return maxIndex;
+		return b3LaneI32L<v128>(bestIndex, b3FirstMaxLane<v128>(best, bestIndex));
 	}
 	return 0;
 }

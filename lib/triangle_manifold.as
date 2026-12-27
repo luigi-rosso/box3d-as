@@ -4,7 +4,17 @@
 
 import { b3ClipPolygonToSides, b3SetSidePlane, b3SetTriangleSides } from "./hull_sides";
 import { b3HullSideGroup } from "./collision";
-import { b3AddL, b3MulL, b3SetL, b3SplatL } from "./simd";
+import {
+	b3AddL,
+	b3ColumnsL,
+	b3FirstMaxLane,
+	b3LaneI32L,
+	b3LaneL,
+	b3MulL,
+	b3SetL,
+	b3SplatL,
+	b3TransposeL,
+} from "./simd";
 import { B3_ASSERT, B3_ASSERT_ENABLED, B3_NULL_INDEX, FLT_EPSILON, FLT_MAX, FLT_MIN, b3AtomicInt } from "./core";
 import { B3_LINEAR_SLOP, B3_MAX_HULL_VERTICES, B3_MAX_WORKERS, B3_SPECULATIVE_DISTANCE } from "./constants";
 import {
@@ -634,6 +644,13 @@ function b3QueryTriangleFace(triangle: b3TriangleData, hull: b3HullData): b3Sepa
 	return axis;
 }
 
+@inline function b3DotColumnsL<T>(planes: b3ColumnsL<T>, p: b3Vec3): T {
+	let x = b3MulL(planes.c0, b3SplatL<T>(p.x));
+	let y = b3MulL(planes.c1, b3SplatL<T>(p.y));
+	let z = b3MulL(planes.c2, b3SplatL<T>(p.z));
+	return b3AddL(b3AddL(x, y), z);
+}
+
 function b3QueryHullFace(triangle: b3TriangleData, hull: b3HullData): b3SeparatingAxis {
 	let hullPlanes = b3GetHullPlanes(hull);
 	let faceCount = hull.faceCount;
@@ -648,17 +665,61 @@ function b3QueryHullFace(triangle: b3TriangleData, hull: b3HullData): b3Separati
 	let maxFaceIndex = B3_NULL_INDEX;
 	let maxVertexIndex = B3_NULL_INDEX;
 
-	for (let faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
-		let plane = hullPlanes[faceIndex];
+	if (ASC_FEATURE_SIMD) {
+		let best = f32x4.splat(-FLT_INF);
+		let bestFace = i32x4.splat(B3_NULL_INDEX);
+		let bestVertex = bestFace;
+		let last = faceCount - 1;
+		for (let i = 0; i < faceCount; i += 4) {
+			let i1 = b3MinInt(i + 1, last);
+			let i2 = b3MinInt(i + 2, last);
+			let i3 = b3MinInt(i + 3, last);
+			let base = changetype<usize>(hullPlanes);
+			let planes = b3TransposeL<v128>(
+				v128.load(base + <usize>i * sizeof<b3Plane>()),
+				v128.load(base + <usize>i1 * sizeof<b3Plane>()),
+				v128.load(base + <usize>i2 * sizeof<b3Plane>()),
+				v128.load(base + <usize>i3 * sizeof<b3Plane>()),
+			);
 
-		let vertexIndex = b3GetTriangleSupport(trianglePoints, b3Neg(plane.normal));
-		let support = trianglePoints[vertexIndex];
-		let separation = b3PlaneSeparation(plane, support);
-		if (separation > maxFaceSeparation) {
-			maxNormal = plane.normal;
-			maxFaceSeparation = separation;
-			maxFaceIndex = faceIndex;
-			maxVertexIndex = vertexIndex;
+			// The support point has the least projection on the normal, the first of equals
+			let distance = b3DotColumnsL<v128>(planes, triangle.v1);
+			let vertex = i32x4.splat(0);
+			for (let k = 1; k < 3; ++k) {
+				let d = b3DotColumnsL<v128>(planes, trianglePoints[k]);
+				let less = f32x4.lt(d, distance);
+				distance = v128.bitselect(d, distance, less);
+				vertex = v128.bitselect(i32x4.splat(k), vertex, less);
+			}
+
+			let separation = f32x4.sub(distance, planes.c3);
+			let better = f32x4.gt(separation, best);
+			let face = i32x4.replace_lane(i32x4.replace_lane(i32x4.replace_lane(i32x4.splat(i), 1, i1), 2, i2), 3, i3);
+			best = v128.bitselect(separation, best, better);
+			bestFace = v128.bitselect(face, bestFace, better);
+			bestVertex = v128.bitselect(vertex, bestVertex, better);
+		}
+
+		let lane = b3FirstMaxLane<v128>(best, bestFace);
+		maxFaceSeparation = b3LaneL<v128>(best, lane);
+		maxFaceIndex = b3LaneI32L<v128>(bestFace, lane);
+		maxVertexIndex = b3LaneI32L<v128>(bestVertex, lane);
+		if (maxFaceIndex != B3_NULL_INDEX) {
+			maxNormal = hullPlanes[maxFaceIndex].normal;
+		}
+	} else {
+		for (let faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
+			let plane = hullPlanes[faceIndex];
+
+			let vertexIndex = b3GetTriangleSupport(trianglePoints, b3Neg(plane.normal));
+			let support = trianglePoints[vertexIndex];
+			let separation = b3PlaneSeparation(plane, support);
+			if (separation > maxFaceSeparation) {
+				maxNormal = plane.normal;
+				maxFaceSeparation = separation;
+				maxFaceIndex = faceIndex;
+				maxVertexIndex = vertexIndex;
+			}
 		}
 	}
 
@@ -674,12 +735,44 @@ function b3QueryHullFace(triangle: b3TriangleData, hull: b3HullData): b3Separati
 
 const FLT_INF: f32 = reinterpret<f32>(0x7f800000);
 
-// The dot product of a with b, c and d
-@inline function b3DotLanesL<T>(a: b3Vec3, b: b3Vec3, c: b3Vec3, d: b3Vec3): T {
-	let x = b3MulL(b3SplatL<T>(a.x), b3SetL<T>(b.x, c.x, d.x, 0.0));
-	let y = b3MulL(b3SplatL<T>(a.y), b3SetL<T>(b.y, c.y, d.y, 0.0));
-	let z = b3MulL(b3SplatL<T>(a.z), b3SetL<T>(b.z, c.z, d.z, 0.0));
-	return b3AddL(b3AddL(x, y), z);
+// Keeps the axis of hull edge i and triangle edge j if it separates more than result. The two edges are known to form
+// a face of the Minkowski difference.
+function b3TestTriangleAndHullEdge(
+	result: ref b3SeparatingAxis,
+	i: i32,
+	j: i32,
+	cab: f32,
+	dab: f32,
+	triEdge: b3Vec3,
+	triPoint: b3Vec3,
+	hull: b3HullData,
+): void {
+	// Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
+	let squaredTolerance: f32 = 0.005 * 0.005;
+	if (b3MaxFloat(cab * cab, dab * dab) < squaredTolerance * b3LengthSquared(triEdge)) {
+		return;
+	}
+
+	let edge = hull.edges[i];
+	let hullNormal1 = hull.planes[edge.face].normal;
+	let hullNormal2 = hull.planes[hull.edges[i + 1].face].normal;
+
+	// Similar to hull vs hull (b3QueryEdgeDirections)
+	// dot(hullNormal1 + t * (hullNormal2 - hullNormal1), triEdge) = 0
+	// Normal points out of hull by construction.
+	let t = cab / (cab - dab);
+	let axis = b3Normalize(b3Lerp(hullNormal1, hullNormal2, t));
+	let separation = b3Dot(axis, b3Sub(triPoint, hull.points[edge.origin]));
+
+	if (separation > result.separation) {
+		// Note: We don't exit early if we find a separating axis here since we want to
+		// find the best one for caching.
+		// Flip normal to point from triangle to hull.
+		result.normal = b3Neg(axis);
+		result.separation = separation;
+		result.indexA = j;
+		result.indexB = i;
+	}
 }
 
 // A: hull, B: triangle
@@ -707,63 +800,49 @@ function b3QueryTriangleAndHullEdges(triangle: b3TriangleData, hull: b3HullData)
 	let hullPoints = b3GetHullPoints(hull);
 	let hullPlanes = b3GetHullPlanes(hull);
 	let edgeCount = hull.edgeCount;
-	let squaredTolerance: f32 = 0.005 * 0.005;
+
+	if (ASC_FEATURE_SIMD) {
+		let ex = b3SetL<v128>(triangle.e1.x, triangle.e2.x, triangle.e3.x, 0.0);
+		let ey = b3SetL<v128>(triangle.e1.y, triangle.e2.y, triangle.e3.y, 0.0);
+		let ez = b3SetL<v128>(triangle.e1.z, triangle.e2.z, triangle.e3.z, 0.0);
+		let edgeColumns: b3ColumnsL<v128>;
+		edgeColumns.c0 = ex;
+		edgeColumns.c1 = ey;
+		edgeColumns.c2 = ez;
+		let zero = f32x4.splat(0.0);
+
+		for (let i = 0; i < edgeCount; i += 2) {
+			let edge = hullEdges[i];
+			let twin = hullEdges[i + 1];
+			let bcd = b3Dot(triNormal, b3Sub(hullPoints[twin.origin], hullPoints[edge.origin]));
+			let cab = b3DotColumnsL<v128>(edgeColumns, hullPlanes[edge.face].normal);
+			let dab = b3DotColumnsL<v128>(edgeColumns, hullPlanes[twin.face].normal);
+
+			let skip = v128.or(f32x4.ge(f32x4.mul(cab, dab), zero), f32x4.le(f32x4.mul(cab, f32x4.splat(bcd)), zero));
+			let lanes = ~i32x4.bitmask(skip) & 7;
+			while (lanes != 0) {
+				let j = ctz(lanes);
+				lanes &= lanes - 1;
+				b3TestTriangleAndHullEdge(result, i, j, b3LaneL<v128>(cab, j), b3LaneL<v128>(dab, j), triangleEdges[j], trianglePoints[j], hull);
+			}
+		}
+		return result;
+	}
 
 	for (let i = 0; i < edgeCount; i += 2) {
 		let edge = hullEdges[i];
 		let twin = hullEdges[i + 1];
 		if (B3_ASSERT_ENABLED) B3_ASSERT(<i32>edge.twin == i + 1 && <i32>twin.twin == i);
 
-		let hullPoint = hullPoints[edge.origin];
-		let hullEdge = b3Sub(hullPoints[twin.origin], hullPoint);
-
-		let hullNormal1 = hullPlanes[edge.face].normal;
-		let hullNormal2 = hullPlanes[twin.face].normal;
-
+		let hullEdge = b3Sub(hullPoints[twin.origin], hullPoints[edge.origin]);
 		let bcd = b3Dot(triNormal, hullEdge);
-
-		if (ASC_FEATURE_SIMD) {
-			let cab = b3DotLanesL<v128>(hullNormal1, triangleEdges[0], triangleEdges[1], triangleEdges[2]);
-			let dab = b3DotLanesL<v128>(hullNormal2, triangleEdges[0], triangleEdges[1], triangleEdges[2]);
-			let zero = f32x4.splat(0.0);
-			let skip = v128.or(f32x4.ge(f32x4.mul(cab, dab), zero), f32x4.le(f32x4.mul(cab, f32x4.splat(bcd)), zero));
-			if ((i32x4.bitmask(skip) & 7) == 7) {
-				continue;
-			}
-		}
-
 		for (let j = 0; j < 3; ++j) {
-			let triEdge = triangleEdges[j];
-
-			let cab = b3Dot(hullNormal1, triEdge);
-			let dab = b3Dot(hullNormal2, triEdge);
+			let cab = b3Dot(hullPlanes[edge.face].normal, triangleEdges[j]);
+			let dab = b3Dot(hullPlanes[twin.face].normal, triangleEdges[j]);
 			if (cab * dab >= 0.0 || cab * bcd <= 0.0) {
 				continue;
 			}
-
-			// Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
-			if (b3MaxFloat(cab * cab, dab * dab) < squaredTolerance * b3LengthSquared(triEdge)) {
-				continue;
-			}
-
-			// Similar to hull vs hull (b3QueryEdgeDirections)
-			// dot(hullNormal1 + t * (hullNormal2 - hullNormal1), triEdge) = 0
-			// Normal points out of hull by construction.
-			let t = cab / (cab - dab);
-			let axis = b3Lerp(hullNormal1, hullNormal2, t);
-			axis = b3Normalize(axis);
-			let separation = b3Dot(axis, b3Sub(trianglePoints[j], hullPoint));
-
-			// if ( separation > result.separation && ( edgeFlags[j] & triangleFlags ) == 0 )
-			if (separation > result.separation) {
-				// Note: We don't exit early if we find a separating axis here since we want to
-				// find the best one for caching.
-				// Flip normal to point from triangle to hull.
-				result.normal = b3Neg(axis);
-				result.separation = separation;
-				result.indexA = j;
-				result.indexB = i;
-			}
+			b3TestTriangleAndHullEdge(result, i, j, cab, dab, triangleEdges[j], trianglePoints[j], hull);
 		}
 	}
 
