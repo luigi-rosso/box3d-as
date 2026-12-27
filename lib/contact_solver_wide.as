@@ -84,7 +84,10 @@ const CW_RESTITUTION = offsetof<b3ContactConstraintWide>("restitution");
 const CW_MANIFOLDCOUNT = offsetof<b3ContactConstraintWide>("manifoldCount");
 const CW_MANIFOLDSTART = offsetof<b3ContactConstraintWide>("manifoldStart");
 const CW_COLLIDEINDEX = offsetof<b3ContactConstraintWide>("collideIndex");
-const CW_KEPT = offsetof<b3ContactConstraintWide>("kept");
+const CW_FLAGS = offsetof<b3ContactConstraintWide>("flags");
+const CW_CONTACTMANIFOLDS = offsetof<b3ContactConstraintWide>("contactManifolds");
+const B3_GROUP_KEPT: i32 = 1;
+const B3_GROUP_HIT_EVENTS: i32 = 2;
 const CW_CONTACTIDS = offsetof<b3ContactConstraintWide>("contactIds");
 
 const MW_NORMAL = offsetof<b3ContactManifoldWide>("normal");
@@ -472,6 +475,7 @@ function b3PrepareConstraintL<T>(
 		let contactId = contact != 0 ? load<i32>(contact + CT_CONTACTID) : B3_NULL_INDEX;
 		kept = kept && load<i32>(c0 + CW_CONTACTIDS + <usize>lane * 4) == contactId;
 		store<i32>(c0 + CW_CONTACTIDS + <usize>lane * 4, contactId);
+		store<usize>(c0 + CW_CONTACTMANIFOLDS + <usize>lane * 4, contact != 0 ? load<usize>(contact + CT_MANIFOLDS) : 0);
 		if (contact != 0) {
 			let indexA = b3DecodeAwakeIndex(load<i32>(contact + CT_ENCODEDBODYSIMA));
 			let indexB = b3DecodeAwakeIndex(load<i32>(contact + CT_ENCODEDBODYSIMB));
@@ -500,7 +504,7 @@ function b3PrepareConstraintL<T>(
 	store<i32>(c0 + CW_MANIFOLDCOUNT, manifoldCount);
 	store<i32>(c0 + CW_MANIFOLDSTART, manifoldBase);
 	store<i32>(c0 + CW_COLLIDEINDEX, world.collideIndex);
-	store<i32>(c0 + CW_KEPT, kept ? 1 : 0);
+	store<i32>(c0 + CW_FLAGS, (kept ? B3_GROUP_KEPT : 0) | (hitEventLanes != 0 ? B3_GROUP_HIT_EVENTS : 0));
 
 	let fixedData: usize = recycledLanes != 0 ? b3SimsData(world.solverSets[b3_staticSet].bodySims) : 0;
 
@@ -2183,17 +2187,16 @@ function b3ApplyRestitutionL<T>(
 	laneManifolds: usize,
 	fixedManifoldCount: i32,
 	manifoldCount: i32,
-	kept: bool,
+	flags: i32,
 	hitEventBitSet: b3BitSet,
 	negHitThreshold: f32
 ): bool {
-	if (contact == 0) {
+	if (laneManifolds == 0) {
 		return false;
 	}
 
-	let contactManifoldCount = load<i32>(contact + CT_MANIFOLDCOUNT);
-	let laneManifoldCount = fixedManifoldCount > 0 ? fixedManifoldCount : contactManifoldCount;
-	B3_ASSERT(laneManifoldCount == contactManifoldCount && laneManifoldCount <= manifoldCount);
+	let laneManifoldCount = fixedManifoldCount > 0 ? fixedManifoldCount : load<i32>(contact + CT_MANIFOLDCOUNT);
+	B3_ASSERT(laneManifoldCount == load<i32>(contact + CT_MANIFOLDCOUNT) && laneManifoldCount <= manifoldCount);
 
 	let laneOffset = <usize>lane * 4;
 	for (let manifoldIndex = 0; manifoldIndex < laneManifoldCount; ++manifoldIndex) {
@@ -2212,20 +2215,20 @@ function b3ApplyRestitutionL<T>(
 		store<f32>(rollingImpulse + 4, load<f32>(cm + MW_ROLLINGIMPULSE + V_Y));
 		store<f32>(rollingImpulse + 8, load<f32>(cm + MW_ROLLINGIMPULSE + V_Z));
 
-		let pointCount = load<i32>(m + offsetof<b3Manifold>("pointCount"));
-		B3_ASSERT(pointCount <= load<i32>(cm - laneOffset + MW_POINTCOUNT));
+		let pointCount = <i32>load<f32>(cm + MW_POINTCOUNTS);
+		B3_ASSERT(pointCount == load<i32>(m + M_POINTCOUNT));
 		for (let pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
 			let cp = cm + MW_POINTS + <usize>pointIndex * sizeof<b3ContactConstraintPointWide>();
 			let mp = m + offsetof<b3Manifold>("points") + <usize>pointIndex * sizeof<b3ManifoldPoint>();
 			store<f32>(mp + offsetof<b3ManifoldPoint>("normalImpulse"), load<f32>(cp + PW_NORMALIMPULSE));
 			store<f32>(mp + offsetof<b3ManifoldPoint>("totalNormalImpulse"), load<f32>(cp + PW_TOTALNORMALIMPULSE));
-			if (kept) {
+			if ((flags & B3_GROUP_KEPT) != 0) {
 				b3StoreUpdatedPoint(mp, load<f32>(cm + MW_CONTACTSEPARATION + <usize>pointIndex * sizeof<b3FloatW>()));
 			}
 		}
 	}
 
-	if ((load<u32>(contact + CT_FLAGS) & b3_simEnableHitEvent) != 0) {
+	if ((flags & B3_GROUP_HIT_EVENTS) != 0 && (load<u32>(contact + CT_FLAGS) & b3_simEnableHitEvent) != 0) {
 		for (let manifoldIndex = 0; manifoldIndex < laneManifoldCount; ++manifoldIndex) {
 			let m = laneManifolds + <usize>manifoldIndex * sizeof<b3Manifold>();
 			let pointCount = load<i32>(m + M_POINTCOUNT);
@@ -2266,23 +2269,23 @@ function b3StoreImpulsesW(
 	for (let i = 0; i < <i32>block.count; ++i) {
 		let c = constraintData + <usize>ci * sizeof<b3ContactConstraintWide>();
 		let manifoldCount = fixedManifoldCount > 0 ? fixedManifoldCount : load<i32>(c + CW_MANIFOLDCOUNT);
-		let kept = load<i32>(c + CW_KEPT) != 0;
+		let flags = load<i32>(c + CW_FLAGS);
 		let cm = manifoldData + <usize>mi * sizeof<b3ContactManifoldWide>();
 
-		// Pay the cache misses up front. The lanes run unrolled, as C's do, so their contacts stay in locals.
+		// The lanes run unrolled, as C's do, so their contacts stay in locals.
 		let contact0 = load<usize>(c + CW_CONTACTS);
 		let contact1 = load<usize>(c + CW_CONTACTS + 4);
 		let contact2 = load<usize>(c + CW_CONTACTS + 8);
 		let contact3 = load<usize>(c + CW_CONTACTS + 12);
-		let manifolds0 = contact0 != 0 ? load<usize>(contact0 + CT_MANIFOLDS) : 0;
-		let manifolds1 = contact1 != 0 ? load<usize>(contact1 + CT_MANIFOLDS) : 0;
-		let manifolds2 = contact2 != 0 ? load<usize>(contact2 + CT_MANIFOLDS) : 0;
-		let manifolds3 = contact3 != 0 ? load<usize>(contact3 + CT_MANIFOLDS) : 0;
+		let manifolds0 = load<usize>(c + CW_CONTACTMANIFOLDS);
+		let manifolds1 = load<usize>(c + CW_CONTACTMANIFOLDS + 4);
+		let manifolds2 = load<usize>(c + CW_CONTACTMANIFOLDS + 8);
+		let manifolds3 = load<usize>(c + CW_CONTACTMANIFOLDS + 12);
 
-		let hit0 = b3StoreLaneImpulses(cm, 0, contact0, manifolds0, fixedManifoldCount, manifoldCount, kept, hitEventBitSet, negHitThreshold);
-		let hit1 = b3StoreLaneImpulses(cm, 1, contact1, manifolds1, fixedManifoldCount, manifoldCount, kept, hitEventBitSet, negHitThreshold);
-		let hit2 = b3StoreLaneImpulses(cm, 2, contact2, manifolds2, fixedManifoldCount, manifoldCount, kept, hitEventBitSet, negHitThreshold);
-		let hit3 = b3StoreLaneImpulses(cm, 3, contact3, manifolds3, fixedManifoldCount, manifoldCount, kept, hitEventBitSet, negHitThreshold);
+		let hit0 = b3StoreLaneImpulses(cm, 0, contact0, manifolds0, fixedManifoldCount, manifoldCount, flags, hitEventBitSet, negHitThreshold);
+		let hit1 = b3StoreLaneImpulses(cm, 1, contact1, manifolds1, fixedManifoldCount, manifoldCount, flags, hitEventBitSet, negHitThreshold);
+		let hit2 = b3StoreLaneImpulses(cm, 2, contact2, manifolds2, fixedManifoldCount, manifoldCount, flags, hitEventBitSet, negHitThreshold);
+		let hit3 = b3StoreLaneImpulses(cm, 3, contact3, manifolds3, fixedManifoldCount, manifoldCount, flags, hitEventBitSet, negHitThreshold);
 		hasHitEvents = hasHitEvents || hit0 || hit1 || hit2 || hit3;
 
 		ci += 1;

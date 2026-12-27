@@ -214,8 +214,11 @@ export struct b3ContactConstraintW4 {
 	// What the group was loaded from, not in C. The fields fill the 16 bytes C pads.
 	manifoldStart: i32 = 0;
 	collideIndex: i32 = 0;
-	kept: i32 = 0;
+	flags: i32 = 0;
 	contactIds: FixedArray<i32, 4>;
+
+	// Each lane's manifolds, so store impulses reads no contact
+	contactManifolds: FixedArray<usize, 4>;
 }
 
 // wide version of b3BodyState
