@@ -2,7 +2,7 @@
 # Collide-only parity for the contact driver: the scripted scene with b3Solve replaced by a no-op on
 # both sides, so contacts, the broad-phase and sensors are compared without the solver in the loop.
 # C: verify/cref/contact.c built with -DCONTACT_COLLIDE_ONLY. AS: a copy of lib whose b3Solve is
-# renamed and replaced by an empty one. Run from anywhere: verify/contact_collide.sh
+# renamed and replaced by one that only updates recycled contacts. Run from anywhere: verify/contact_collide.sh
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"
@@ -30,7 +30,16 @@ solver="$work/lib/solver.as"
 if grep -q "export function b3Solve(" "$solver"; then
   sed -i.bak 's/export function b3Solve(/export function b3Solve_replaced(/' "$solver"
 fi
-printf '\nexport function b3Solve(world: b3World, stepContext: b3StepContext): void {}\n' >> "$solver"
+# The solver's prepare updates recycled contacts, so the empty one still does
+cat >> "$solver" <<'END'
+
+import { b3PrepareRecycledContact } from "./contact";
+export function b3Solve(world: b3World, stepContext: b3StepContext): void {
+	for (let i = 0; i < world.contacts.length; ++i) {
+		b3PrepareRecycledContact(world, world.contacts[i]);
+	}
+}
+END
 
 "$RASC" "$work/verify/as/contact.as" --root "$work" --path "$AS_STD" --lib "$AS_STD/assembly" --runtime frame \
   $RASC_FLAGS -o out/contact_collide.wasm
