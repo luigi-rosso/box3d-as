@@ -100,6 +100,7 @@ const MW_POINTS = offsetof<b3ContactManifoldWide>("points");
 const PW_ANCHORA = offsetof<b3ContactConstraintPointWide>("anchorAs");
 const PW_ANCHORB = offsetof<b3ContactConstraintPointWide>("anchorBs");
 const PW_BASESEPARATION = offsetof<b3ContactConstraintPointWide>("baseSeparations");
+const PW_SEPARATION = offsetof<b3ContactConstraintPointWide>("separations");
 const PW_NORMALIMPULSE = offsetof<b3ContactConstraintPointWide>("normalImpulses");
 const PW_TOTALNORMALIMPULSE = offsetof<b3ContactConstraintPointWide>("totalNormalImpulses");
 const PW_NORMALMASS = offsetof<b3ContactConstraintPointWide>("normalMasses");
@@ -598,6 +599,19 @@ function b3PrepareConstraintL<T>(
 				b3MulL(warmStartScale, b3DotL(frictionImpulseX, frictionImpulseY, frictionImpulseZ, tangent2X, tangent2Y, tangent2Z))
 			);
 
+			// The states are at rest, the relax pass's arithmetic for one rather than the plain normal keeps the sign of zeros
+			let zeroW = b3SplatL<T>(0.0);
+			let normalSeparation = b3DotL(normalX, normalY, normalZ, zeroW, zeroW, zeroW);
+			let tX = b3CrossL(zeroW, zeroW, normalY, normalZ);
+			let tY = b3CrossL(zeroW, zeroW, normalZ, normalX);
+			let tZ = b3CrossL(zeroW, zeroW, normalX, normalY);
+			tX = b3AddL(tX, tX);
+			tY = b3AddL(tY, tY);
+			tZ = b3AddL(tZ, tZ);
+			let restX = b3AddL(b3SubL(normalX, tX), b3CrossL(zeroW, zeroW, tY, tZ));
+			let restY = b3AddL(b3SubL(normalY, tY), b3CrossL(zeroW, zeroW, tZ, tX));
+			let restZ = b3AddL(b3SubL(normalZ, tZ), b3CrossL(zeroW, zeroW, tX, tY));
+
 			let pointCountW = b3SetL<T>(
 				<f32>load<i32>(m0 + M_POINTCOUNT),
 				<f32>load<i32>(m1 + M_POINTCOUNT),
@@ -656,10 +670,10 @@ function b3PrepareConstraintL<T>(
 				b3StoreL<T>(cp + PW_ANCHORB + V_X, rBX);
 				b3StoreL<T>(cp + PW_ANCHORB + V_Y, rBY);
 				b3StoreL<T>(cp + PW_ANCHORB + V_Z, rBZ);
-				b3StoreL<T>(
-					cp + PW_BASESEPARATION,
-					b3SubL(separation, b3DotL(b3SubL(rBX, rAX), b3SubL(rBY, rAY), b3SubL(rBZ, rAZ), normalX, normalY, normalZ))
-				);
+				let baseSeparation = b3SubL(separation, b3DotL(b3SubL(rBX, rAX), b3SubL(rBY, rAY), b3SubL(rBZ, rAZ), normalX, normalY, normalZ));
+				b3StoreL<T>(cp + PW_BASESEPARATION, baseSeparation);
+				let restSeparation = b3SubL(b3DotL(restX, restY, restZ, rBX, rBY, rBZ), b3DotL(restX, restY, restZ, rAX, rAY, rAZ));
+				b3StoreL<T>(cp + PW_SEPARATION, b3AddL(b3AddL(normalSeparation, restSeparation), baseSeparation));
 				b3StoreL<T>(cp + PW_NORMALIMPULSE, b3MulL(warmStartScale, normalImpulse));
 				b3StoreL<T>(cp + PW_TOTALNORMALIMPULSE, b3SplatL<T>(0.0));
 				b3StoreL<T>(cp + PW_RELATIVEVELOCITY, b3SplatL<T>(0.0));
@@ -1316,57 +1330,9 @@ function b3PushContactsL<T>(
 				let cm0 = manifoldData + <usize>(mi + manifoldIndex) * sizeof<b3ContactManifoldWide>();
 				let cm = cm0 + <usize>lane * 4;
 
-				let dpA = b3GatherRow3L<T>(pA1, pA2, pA3, pA4, BS_DP);
-				let dpAX = dpA.c0;
-				let dpAY = dpA.c1;
-				let dpAZ = dpA.c2;
-				let dqA = b3GatherRowL<T>(pA1, pA2, pA3, pA4, BS_DQ);
-				let dqAX = dqA.c0;
-				let dqAY = dqA.c1;
-				let dqAZ = dqA.c2;
-				let dqAS = dqA.c3;
-				let dpB = b3GatherRow3L<T>(pB1, pB2, pB3, pB4, BS_DP);
-				let dpBX = dpB.c0;
-				let dpBY = dpB.c1;
-				let dpBZ = dpB.c2;
-				let dqB = b3GatherRowL<T>(pB1, pB2, pB3, pB4, BS_DQ);
-				let dqBX = dqB.c0;
-				let dqBY = dqB.c1;
-				let dqBZ = dqB.c2;
-				let dqBS = dqB.c3;
-
-				let dpX = b3SubL(dpBX, dpAX);
-				let dpY = b3SubL(dpBY, dpAY);
-				let dpZ = b3SubL(dpBZ, dpAZ);
-
 				let normalX = b3LoadL<T>(cm + MW_NORMAL + V_X);
 				let normalY = b3LoadL<T>(cm + MW_NORMAL + V_Y);
 				let normalZ = b3LoadL<T>(cm + MW_NORMAL + V_Z);
-
-				// Convert to normals to local space to reduce transform math.
-				let normalSeparation = b3DotL(normalX, normalY, normalZ, dpX, dpY, dpZ);
-
-				// b3InvRotateVectorW( bA.dq, normal )
-				let tAX = b3CrossL(dqAY, dqAZ, normalY, normalZ);
-				let tAY = b3CrossL(dqAZ, dqAX, normalZ, normalX);
-				let tAZ = b3CrossL(dqAX, dqAY, normalX, normalY);
-				tAX = b3AddL(tAX, tAX);
-				tAY = b3AddL(tAY, tAY);
-				tAZ = b3AddL(tAZ, tAZ);
-				let normalAX = b3AddL(b3MulSubL(normalX, dqAS, tAX), b3CrossL(dqAY, dqAZ, tAY, tAZ));
-				let normalAY = b3AddL(b3MulSubL(normalY, dqAS, tAY), b3CrossL(dqAZ, dqAX, tAZ, tAX));
-				let normalAZ = b3AddL(b3MulSubL(normalZ, dqAS, tAZ), b3CrossL(dqAX, dqAY, tAX, tAY));
-
-				// b3InvRotateVectorW( bB.dq, normal )
-				let tBX = b3CrossL(dqBY, dqBZ, normalY, normalZ);
-				let tBY = b3CrossL(dqBZ, dqBX, normalZ, normalX);
-				let tBZ = b3CrossL(dqBX, dqBY, normalX, normalY);
-				tBX = b3AddL(tBX, tBX);
-				tBY = b3AddL(tBY, tBY);
-				tBZ = b3AddL(tBZ, tBZ);
-				let normalBX = b3AddL(b3MulSubL(normalX, dqBS, tBX), b3CrossL(dqBY, dqBZ, tBY, tBZ));
-				let normalBY = b3AddL(b3MulSubL(normalY, dqBS, tBY), b3CrossL(dqBZ, dqBX, tBZ, tBX));
-				let normalBZ = b3AddL(b3MulSubL(normalZ, dqBS, tBZ), b3CrossL(dqBX, dqBY, tBX, tBY));
 
 				let linearNormalVelocity = b3DotL(normalX, normalY, normalZ, b3SubL(vBX, vAX), b3SubL(vBY, vAY), b3SubL(vBZ, vAZ));
 				let manifoldImpulse = b3SplatL<T>(0.0);
@@ -1383,13 +1349,7 @@ function b3PushContactsL<T>(
 					let rBY = b3LoadL<T>(cp + PW_ANCHORB + V_Y);
 					let rBZ = b3LoadL<T>(cp + PW_ANCHORB + V_Z);
 
-					let s = b3AddL(
-						b3AddL(
-							normalSeparation,
-							b3SubL(b3DotL(normalBX, normalBY, normalBZ, rBX, rBY, rBZ), b3DotL(normalAX, normalAY, normalAZ, rAX, rAY, rAZ))
-						),
-						b3LoadL<T>(cp + PW_BASESEPARATION)
-					);
+					let s = b3LoadL<T>(cp + PW_SEPARATION);
 
 					// Apply speculative bias if separation is greater than zero, otherwise apply soft constraint bias
 					let separated = b3GreaterThanL(s, b3SplatL<T>(0.0));
@@ -1614,6 +1574,7 @@ function b3SolveContactsL<T>(
 						),
 						b3LoadL<T>(cp + PW_BASESEPARATION)
 					);
+					b3StoreL<T>(cp + PW_SEPARATION, s);
 
 					// Speculative bias, positive if separated and zero if overlapped
 					let velocityBias = b3MaxL(b3SplatL<T>(0.0), b3MulL(s, b3SplatL<T>(invH)));
@@ -1886,56 +1847,9 @@ function b3ApplyRestitutionL<T>(
 				let cm0 = manifoldData + <usize>(mi + manifoldIndex) * sizeof<b3ContactManifoldWide>();
 				let cm = cm0 + <usize>lane * 4;
 
-				let dpA = b3GatherRow3L<T>(pA1, pA2, pA3, pA4, BS_DP);
-				let dpAX = dpA.c0;
-				let dpAY = dpA.c1;
-				let dpAZ = dpA.c2;
-				let dqA = b3GatherRowL<T>(pA1, pA2, pA3, pA4, BS_DQ);
-				let dqAX = dqA.c0;
-				let dqAY = dqA.c1;
-				let dqAZ = dqA.c2;
-				let dqAS = dqA.c3;
-				let dpB = b3GatherRow3L<T>(pB1, pB2, pB3, pB4, BS_DP);
-				let dpBX = dpB.c0;
-				let dpBY = dpB.c1;
-				let dpBZ = dpB.c2;
-				let dqB = b3GatherRowL<T>(pB1, pB2, pB3, pB4, BS_DQ);
-				let dqBX = dqB.c0;
-				let dqBY = dqB.c1;
-				let dqBZ = dqB.c2;
-				let dqBS = dqB.c3;
-
-				let dpX = b3SubL(dpBX, dpAX);
-				let dpY = b3SubL(dpBY, dpAY);
-				let dpZ = b3SubL(dpBZ, dpAZ);
-
 				let normalX = b3LoadL<T>(cm + MW_NORMAL + V_X);
 				let normalY = b3LoadL<T>(cm + MW_NORMAL + V_Y);
 				let normalZ = b3LoadL<T>(cm + MW_NORMAL + V_Z);
-
-				let normalSeparation = b3DotL(normalX, normalY, normalZ, dpX, dpY, dpZ);
-
-				// b3InvRotateVectorW( bA.dq, normal )
-				let tAX = b3CrossL(dqAY, dqAZ, normalY, normalZ);
-				let tAY = b3CrossL(dqAZ, dqAX, normalZ, normalX);
-				let tAZ = b3CrossL(dqAX, dqAY, normalX, normalY);
-				tAX = b3AddL(tAX, tAX);
-				tAY = b3AddL(tAY, tAY);
-				tAZ = b3AddL(tAZ, tAZ);
-				let normalAX = b3AddL(b3MulSubL(normalX, dqAS, tAX), b3CrossL(dqAY, dqAZ, tAY, tAZ));
-				let normalAY = b3AddL(b3MulSubL(normalY, dqAS, tAY), b3CrossL(dqAZ, dqAX, tAZ, tAX));
-				let normalAZ = b3AddL(b3MulSubL(normalZ, dqAS, tAZ), b3CrossL(dqAX, dqAY, tAX, tAY));
-
-				// b3InvRotateVectorW( bB.dq, normal )
-				let tBX = b3CrossL(dqBY, dqBZ, normalY, normalZ);
-				let tBY = b3CrossL(dqBZ, dqBX, normalZ, normalX);
-				let tBZ = b3CrossL(dqBX, dqBY, normalX, normalY);
-				tBX = b3AddL(tBX, tBX);
-				tBY = b3AddL(tBY, tBY);
-				tBZ = b3AddL(tBZ, tBZ);
-				let normalBX = b3AddL(b3MulSubL(normalX, dqBS, tBX), b3CrossL(dqBY, dqBZ, tBY, tBZ));
-				let normalBY = b3AddL(b3MulSubL(normalY, dqBS, tBY), b3CrossL(dqBZ, dqBX, tBZ, tBX));
-				let normalBZ = b3AddL(b3MulSubL(normalZ, dqBS, tBZ), b3CrossL(dqBX, dqBY, tBX, tBY));
 
 				// Read the point count rather than put on stack to avoid register spills.
 				let pointCount = load<i32>(cm0 + MW_POINTCOUNT);
@@ -1949,13 +1863,7 @@ function b3ApplyRestitutionL<T>(
 					let rBY = b3LoadL<T>(cp + PW_ANCHORB + V_Y);
 					let rBZ = b3LoadL<T>(cp + PW_ANCHORB + V_Z);
 
-					let s = b3AddL(
-						b3AddL(
-							normalSeparation,
-							b3SubL(b3DotL(normalBX, normalBY, normalBZ, rBX, rBY, rBZ), b3DotL(normalAX, normalAY, normalAZ, rAX, rAY, rAZ))
-						),
-						b3LoadL<T>(cp + PW_BASESEPARATION)
-					);
+					let s = b3LoadL<T>(cp + PW_SEPARATION);
 
 					let normalMasses = b3LoadL<T>(cp + PW_NORMALMASS);
 					let normalMass = propagate ? normalMasses : b3BlendL(b3SplatL<T>(0.0), normalMasses, restitutionMask);

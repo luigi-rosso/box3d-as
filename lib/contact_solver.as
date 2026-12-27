@@ -150,6 +150,8 @@ export struct b3ContactConstraintPointW4 {
 	anchorAs: b3Vec3W4 = b3Vec3W4();
 	anchorBs: b3Vec3W4 = b3Vec3W4();
 	baseSeparations: b3FloatW4 = b3FloatW4();
+	// At the bodies' current poses, not in C
+	separations: b3FloatW4 = b3FloatW4();
 	normalImpulses: b3FloatW4 = b3FloatW4();
 	totalNormalImpulses: b3FloatW4 = b3FloatW4();
 	normalMasses: b3FloatW4 = b3FloatW4();
