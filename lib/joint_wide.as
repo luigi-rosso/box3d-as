@@ -3,12 +3,13 @@
 // Spherical and revolute joints four at a time, bit for bit the scalar kernels in lib/spherical_joint.as and
 // lib/revolute_joint.as. T is v128, generic only so a build without SIMD never compiles it.
 
-import { FLT_MAX, FLT_MIN } from "./core";
-import { b3BodyState, b3StateAddress, b3_dynamicFlag, b3_identityStates } from "./body";
-import { b3JointSim, b3RevoluteJointSim, b3SphericalJointSim } from "./joint";
-import { b3Quat, b3Vec3 } from "./math_functions";
-import { b3FloatW4, b3TransposeL } from "./simd";
-import { b3StepContext } from "./solver";
+import { B3_NULL_INDEX, FLT_MAX, FLT_MIN } from "./core";
+import { b3ArrayData, b3BodySim, b3BodyState, b3StateAddress, b3_dynamicFlag, b3_identityStates } from "./body";
+import { b3JointSim, b3PrepareJoint, b3RevoluteJointSim, b3SphericalJoint, b3SphericalJointSim } from "./joint";
+import { b3MinFloat, b3Quat, b3Transform, b3Vec3 } from "./math_functions";
+import { b3_awakeSet } from "./physics_world";
+import { b3FloatW4, b3SetLoadL, b3TransposeL } from "./simd";
+import { b3MakeSoft, b3Softness, b3StepContext } from "./solver";
 import { b3SphericalAngularImpulse } from "./spherical_joint";
 import { b3JointType, b3_revoluteJoint, b3_sphericalJoint } from "./types";
 import {
@@ -485,14 +486,113 @@ function groupKind(kind: i32, group: ref b3JointGroup): i32 {
 }
 
 // After the scalar prepare of the group's joints
+const BSIM_ROTATION = offsetof<b3BodySim>("transform") + offsetof<b3Transform>("q");
+const BSIM_CENTER = offsetof<b3BodySim>("center");
+const BSIM_LOCALCENTER = offsetof<b3BodySim>("localCenter");
+const BSIM_INVMASS = offsetof<b3BodySim>("invMass");
+const BSIM_INVINERTIA = offsetof<b3BodySim>("invInertiaWorld");
+
+// Stand in for the bodies and joints of empty lanes
+const s_zeroSims = new StaticArray<b3BodySim>(1);
+const s_zeroJoint = new b3SphericalJointSim();
+
+@inline function gatherRows<T>(p: ref FixedArray<usize, 4>, offset: usize): QuatV<T> {
+	let c = b3TransposeL<T>(v128.load(p[0] + offset), v128.load(p[1] + offset), v128.load(p[2] + offset), v128.load(p[3] + offset));
+	return QuatV<T>(Vec3V<T>(c.c0, c.c1, c.c2), c.c3);
+}
+
+// Loads a body's masses into the group and returns its rotated anchor
+function preparePointBody<T>(sims: ref FixedArray<usize, 4>, joints: ref FixedArray<usize, 4>, localFrame: usize, invMass: usize, invInertia: usize): Vec3V<T> {
+	v128.store(invMass, b3SetLoadL<T>(sims[0] + BSIM_INVMASS, sims[1] + BSIM_INVMASS, sims[2] + BSIM_INVMASS, sims[3] + BSIM_INVMASS));
+	for (let row: usize = 0; row < 2; ++row) {
+		let m = gatherRows<T>(sims, BSIM_INVINERTIA + 16 * row);
+		storeVec(invInertia + 64 * row, m.v);
+		v128.store(invInertia + 64 * row + 48, m.s);
+	}
+	let last = BSIM_INVINERTIA + 32;
+	v128.store(invInertia + 128, b3SetLoadL<T>(sims[0] + last, sims[1] + last, sims[2] + last, sims[3] + last));
+
+	let anchor = subVec(gatherRows<T>(joints, localFrame).v, gatherRows<T>(sims, BSIM_LOCALCENTER).v);
+	return rotateVec(gatherRows<T>(sims, BSIM_ROTATION), anchor);
+}
+
+// b3PrepareSphericalJoint for joints with no spring, motor or limit. The solver is all that reads what it would store
+// in the joints, so it goes in the group alone.
+function preparePointGroup<T>(record: ref b3JointGroup, group: usize, context: b3StepContext): void {
+	let world = context.world;
+	let simsA: FixedArray<usize, 4>;
+	let simsB: FixedArray<usize, 4>;
+	let joints: FixedArray<usize, 4>;
+	let hertz: f32 = -1.0;
+	let dampingRatio: f32 = 0.0;
+	let softness = b3Softness();
+
+	if (record.count < B3_JOINT_GROUP) {
+		memory.fill(group + JG_INVMASSA, 0, sizeof<b3JointGroup>() - JG_INVMASSA);
+	}
+
+	for (let i = 0; i < B3_JOINT_GROUP; ++i) {
+		let lane = group + 4 * <usize>i;
+		if (i >= record.count) {
+			simsA[i] = changetype<usize>(s_zeroSims);
+			simsB[i] = changetype<usize>(s_zeroSims);
+			joints[i] = changetype<usize>(s_zeroJoint);
+			record.statesA[i] = changetype<usize>(b3_identityStates);
+			record.statesB[i] = changetype<usize>(b3_identityStates);
+			continue;
+		}
+
+		joints[i] = record.joints[i];
+		let base = changetype<b3JointSim>(record.joints[i]);
+		let bodyA = world.bodies[base.bodyIdA];
+		let bodyB = world.bodies[base.bodyIdB];
+		simsA[i] = b3ArrayData(world.solverSets[bodyA.setIndex].bodySims) + <usize>bodyA.localIndex * sizeof<b3BodySim>();
+		simsB[i] = b3ArrayData(world.solverSets[bodyB.setIndex].bodySims) + <usize>bodyB.localIndex * sizeof<b3BodySim>();
+		record.statesA[i] = b3StateAddress(context.states, bodyA.setIndex == b3_awakeSet ? bodyA.localIndex : B3_NULL_INDEX);
+		record.statesB[i] = b3StateAddress(context.states, bodyB.setIndex == b3_awakeSet ? bodyB.localIndex : B3_NULL_INDEX);
+
+		if (base.constraintHertz != hertz || base.constraintDampingRatio != dampingRatio) {
+			hertz = base.constraintHertz;
+			dampingRatio = base.constraintDampingRatio;
+			softness = b3MakeSoft(b3MinFloat(hertz, 0.25 * context.inv_h), dampingRatio, context.h);
+		}
+		store<f32>(lane + JG_BIASRATE, softness.biasRate);
+		store<f32>(lane + JG_MASSSCALE, softness.massScale);
+		store<f32>(lane + JG_IMPULSESCALE, softness.impulseScale);
+
+		let sim = changetype<b3SphericalJointSim>(base);
+		ref joint = sim.sphericalJoint;
+		storeLane(lane + JG_ANGULARIMPULSE, b3SphericalAngularImpulse(joint));
+	}
+
+	let frameA = preparePointBody<T>(simsA, joints, offsetof<b3JointSim>("localFrameA"), group + JG_INVMASSA, group + JG_INVIA);
+	let frameB = preparePointBody<T>(simsB, joints, offsetof<b3JointSim>("localFrameB"), group + JG_INVMASSB, group + JG_INVIB);
+	storeVec(group + JG_FRAMEA, frameA);
+	storeVec(group + JG_FRAMEB, frameB);
+	storeVec(group + JG_DELTACENTER, subVec(gatherRows<T>(simsB, BSIM_CENTER).v, gatherRows<T>(simsA, BSIM_CENTER).v));
+	let linearImpulse = offsetof<b3SphericalJointSim>("sphericalJoint") + offsetof<b3SphericalJoint>("linearImpulse");
+	storeVec(group + JG_LINEARIMPULSE, gatherRows<T>(joints, linearImpulse).v);
+}
+
 export function b3PrepareJointGroup<T>(record: ref b3JointGroup, group: usize, angular: usize, context: b3StepContext): void {
 	let kind = groupKind(record.kind, record);
 	record.kind = kind;
-	if (kind == b3_scalarGroup) {
+
+	// Without warm starting the scalar prepare also clears the joints' impulses
+	if (kind == b3_pointGroup && context.enableWarmStarting) {
+		preparePointGroup<T>(record, group, context);
+		updateGeometry<T>(kind, group, angular);
 		return;
 	}
 
 	let count = record.count;
+	for (let i = 0; i < count; ++i) {
+		b3PrepareJoint(changetype<b3JointSim>(record.joints[i]), context);
+	}
+	if (kind == b3_scalarGroup) {
+		return;
+	}
+
 	if (count < B3_JOINT_GROUP) {
 		// Lanes with no joint have no mass, no enabled part, and states nothing writes
 		memory.fill(group + JG_INVMASSA, 0, sizeof<b3JointGroup>() - JG_INVMASSA);

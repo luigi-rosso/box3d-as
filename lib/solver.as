@@ -824,13 +824,14 @@ function b3PrepareJointsTask(block: b3SolverBlock, context: b3StepContext): void
 	let endIndex = block.startIndex + <i32>block.count;
 	for (let index = block.startIndex; index < endIndex; ++index) {
 		ref group = context.jointGroups[index];
-		for (let i = 0; i < group.count; ++i) {
-			b3PrepareJoint(changetype<b3JointSim>(group.joints[i]), context);
-		}
 		if (ASC_FEATURE_SIMD) {
 			if (group.kind != b3_scalarGroup) {
 				b3PrepareJointGroup<v128>(group, b3JointGroupAddress(context, index), b3JointAngularAddress(context, index), context);
+				continue;
 			}
+		}
+		for (let i = 0; i < group.count; ++i) {
+			b3PrepareJoint(changetype<b3JointSim>(group.joints[i]), context);
 		}
 	}
 }
