@@ -224,3 +224,10 @@ then the SIMD/scalar ratio (about 1.5x at 1 worker) and the worker scaling shape
 - The bullet's 500 m/s launch is clamped to 400 m/s by `maximumLinearSpeed`.
 - Under load 8 workers often lose to 4 (large_pyramid SIMD 2.86 vs 2.51 ms/step): only 6 cores are in the
   fastest tier and the other jobs on the machine take some of them.
+
+## Joint scenes
+
+- `joint_grid` and `rain` follow `shared/benchmarks.c`; rain runs on a 5 x 5 grid in place of 10 x 10.
+- `joint_mix` is ours. It is a net of spherical and revolute joints with random options on static and moving
+  kinematic anchors, and every 40 steps it switches options and rotation locks on and off. It is there to cover the
+  lane masks of `lib/joint_wide.as`.
