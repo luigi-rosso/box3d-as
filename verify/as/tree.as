@@ -225,8 +225,6 @@ function emitTree(tag: string): void {
 		vvec(tree.leafCenters[i]);
 		vend();
 	}
-
-	vend();
 }
 
 function emitOp(tag: string, a: i32, b: i32): void {

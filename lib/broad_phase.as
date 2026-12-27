@@ -18,7 +18,9 @@ import {
 } from "./math_functions";
 import { b3DynamicTree, b3DynamicTree_GetAABB, b3DynamicTree_GetUserData, b3TreeNode } from "./collision";
 import {
+	B3_LEAF_NODE,
 	B3_MOVED_NODE,
+	B3_NODE_INDEX_MASK,
 	B3_ROOT_NODE,
 	B3_TREE_STACK_SIZE,
 	b3CreateTreeProxyInternal,
@@ -63,7 +65,7 @@ import {
 	b3_kinematicBody,
 	b3_staticBody,
 } from "./types";
-import { b3LoadAABBV, b3OverlapNode, b3OverlapV } from "./simd";
+import { b3OverlapNodesAt, b3OverlapV } from "./simd";
 import { Q_LOOP } from "./qsort";
 import { b3Array_Resize } from "./container";
 import { b3GetBodyTransform, b3ShouldBodiesCollide } from "./body";
@@ -231,8 +233,8 @@ class b3PairContext {
 	keys: StaticArray<u64> = new StaticArray<u64>(B3_CANDIDATE_BATCH);
 	hashes: StaticArray<u32> = new StaticArray<u32>(B3_CANDIDATE_BATCH);
 	candidates: StaticArray<b3CandidatePair> = new StaticArray<b3CandidatePair>(B3_CANDIDATE_BATCH);
-	proxyStack: StaticArray<i32> = new StaticArray<i32>(B3_TREE_STACK_SIZE);
-	pairStack: StaticArray<b3IndexPair> = new StaticArray<b3IndexPair>(B3_TREE_STACK_SIZE);
+	proxyStack: StaticArray<usize> = new StaticArray<usize>(B3_TREE_STACK_SIZE);
+	pairStack: StaticArray<b3AddressPair> = new StaticArray<b3AddressPair>(B3_TREE_STACK_SIZE);
 
 	// A parallel part's new pair keys, which it cannot push; overflow when they outgrow the buffer
 	parallelKeys: StaticArray<u64> = new StaticArray<u64>(0);
@@ -259,11 +261,11 @@ struct b3NodePair {
 	}
 }
 
-struct b3IndexPair {
-	a: i32 = 0;
-	b: i32 = 0;
+struct b3AddressPair {
+	a: usize = 0;
+	b: usize = 0;
 
-	constructor(a: i32, b: i32) {
+	constructor(a: usize, b: usize) {
 		this.a = a;
 		this.b = b;
 	}
@@ -502,19 +504,30 @@ function b3FlushCandidatePairs(context: b3PairContext): void {
 	}
 }
 
-// Did either move and if so do they overlap?
-@inline function b3TestPair(a: b3TreeNode, b: b3TreeNode): bool {
-	if (((a.flagIndex | b.flagIndex) & B3_MOVED_NODE) == 0) {
-		return false;
-	}
+const TN_FLAGINDEX = offsetof<b3TreeNode>("flagIndex");
+const TN_SHAPEINDEX = offsetof<b3TreeNode>("heightOrShapeIndex");
 
-	return b3OverlapV(a.aabb, b.aabb);
+@inline function b3NodeAt(nodes: usize, index: i32): usize {
+	return nodes + <usize>index * sizeof<b3TreeNode>();
 }
 
-function b3CollideProxyAndSubtree(proxy: b3TreeNode, nodes: StaticArray<b3TreeNode>, pair: i32, context: b3PairContext): void {
-	let proxyMark = proxy.flagIndex & B3_MOVED_NODE;
-	let boxv = b3LoadAABBV(proxy.aabb);
-	let shapeId = proxy.heightOrShapeIndex;
+@inline function b3ChildPairAt(nodes: usize, flags: u32): usize {
+	return b3NodeAt(nodes, <i32>(flags & B3_NODE_INDEX_MASK));
+}
+
+// Did either move and if so do they overlap?
+@inline function b3TestPairAt(a: usize, b: usize): bool {
+	return ((load<u32>(a + TN_FLAGINDEX) | load<u32>(b + TN_FLAGINDEX)) & B3_MOVED_NODE) != 0 && b3OverlapNodesAt(a, b);
+}
+
+@inline function b3TestPair(a: b3TreeNode, b: b3TreeNode): bool {
+	return ((a.flagIndex | b.flagIndex) & B3_MOVED_NODE) != 0 && b3OverlapV(a.aabb, b.aabb);
+}
+
+// Nodes are addresses, which hold while pairs are gathered
+function b3CollideProxyAndSubtree(proxy: usize, nodes: usize, pair: usize, context: b3PairContext): void {
+	let proxyMark = load<u32>(proxy + TN_FLAGINDEX) & B3_MOVED_NODE;
+	let shapeId = load<i32>(proxy + TN_SHAPEINDEX);
 
 	let stack = context.proxyStack;
 	let stackCount = 0;
@@ -523,20 +536,21 @@ function b3CollideProxyAndSubtree(proxy: b3TreeNode, nodes: StaticArray<b3TreeNo
 	while (stackCount > 0) {
 		pair = stack[--stackCount];
 		for (let i = 0; i < 2; ++i) {
-			let node = nodes[pair + i];
-			if (((node.flagIndex | proxyMark) & B3_MOVED_NODE) == 0) {
+			let node = b3NodeAt(pair, i);
+			let flags = load<u32>(node + TN_FLAGINDEX);
+			if (((flags | proxyMark) & B3_MOVED_NODE) == 0) {
 				continue;
 			}
 
-			if (b3OverlapNode(boxv, node) == false) {
+			if (b3OverlapNodesAt(proxy, node) == false) {
 				continue;
 			}
 
-			if (b3IsLeaf(node)) {
-				b3AddCandidatePair(shapeId, node.heightOrShapeIndex, context);
+			if ((flags & B3_LEAF_NODE) != 0) {
+				b3AddCandidatePair(shapeId, load<i32>(node + TN_SHAPEINDEX), context);
 			} else {
 				if (stackCount < B3_TREE_STACK_SIZE) {
-					stack[stackCount++] = b3GetLeftChild(node);
+					stack[stackCount++] = b3ChildPairAt(nodes, flags);
 				} else {
 					B3_ASSERT(stackCount < B3_TREE_STACK_SIZE);
 				}
@@ -548,29 +562,31 @@ function b3CollideProxyAndSubtree(proxy: b3TreeNode, nodes: StaticArray<b3TreeNo
 // Helper for b3CollideCrossPairs to avoid code duplication. Returns the new stack count, which C
 // writes through a pointer.
 @inline function b3VisitPair(
-	arrayA: StaticArray<b3TreeNode>,
-	arrayB: StaticArray<b3TreeNode>,
-	nodeA: b3TreeNode,
-	nodeB: b3TreeNode,
-	stack: StaticArray<b3IndexPair>,
+	arrayA: usize,
+	arrayB: usize,
+	nodeA: usize,
+	nodeB: usize,
+	stack: StaticArray<b3AddressPair>,
 	stackCount: i32,
 	context: b3PairContext,
 ): i32 {
-	if (b3TestPair(nodeA, nodeB) == false) {
+	if (b3TestPairAt(nodeA, nodeB) == false) {
 		return stackCount;
 	}
 
-	let leafA = b3IsLeaf(nodeA);
-	let leafB = b3IsLeaf(nodeB);
+	let flagsA = load<u32>(nodeA + TN_FLAGINDEX);
+	let flagsB = load<u32>(nodeB + TN_FLAGINDEX);
+	let leafA = (flagsA & B3_LEAF_NODE) != 0;
+	let leafB = (flagsB & B3_LEAF_NODE) != 0;
 	if (leafA && leafB) {
-		b3AddCandidatePair(nodeA.heightOrShapeIndex, nodeB.heightOrShapeIndex, context);
+		b3AddCandidatePair(load<i32>(nodeA + TN_SHAPEINDEX), load<i32>(nodeB + TN_SHAPEINDEX), context);
 	} else if (leafA) {
-		b3CollideProxyAndSubtree(nodeA, arrayB, b3GetLeftChild(nodeB), context);
+		b3CollideProxyAndSubtree(nodeA, arrayB, b3ChildPairAt(arrayB, flagsB), context);
 	} else if (leafB) {
-		b3CollideProxyAndSubtree(nodeB, arrayA, b3GetLeftChild(nodeA), context);
+		b3CollideProxyAndSubtree(nodeB, arrayA, b3ChildPairAt(arrayA, flagsA), context);
 	} else {
 		if (stackCount < B3_TREE_STACK_SIZE) {
-			stack[stackCount] = b3IndexPair(b3GetLeftChild(nodeA), b3GetLeftChild(nodeB));
+			stack[stackCount] = b3AddressPair(b3ChildPairAt(arrayA, flagsA), b3ChildPairAt(arrayB, flagsB));
 			stackCount += 1;
 		} else {
 			B3_ASSERT(stackCount < B3_TREE_STACK_SIZE);
@@ -593,10 +609,10 @@ function b3CollideProxyAndSubtree(proxy: b3TreeNode, nodes: StaticArray<b3TreeNo
 // proxy against the whole tree. Scaling is linear instead of linear * log.
 // Many other physics engines do this (Bepu, Rapier, etc). So nothing new here.
 function b3CollideCrossPairs(
-	arrayA: StaticArray<b3TreeNode>,
-	arrayB: StaticArray<b3TreeNode>,
-	subtreeA: b3TreeNode,
-	subtreeB: b3TreeNode,
+	arrayA: usize,
+	arrayB: usize,
+	subtreeA: usize,
+	subtreeB: usize,
 	context: b3PairContext,
 ): void {
 	let stack = context.pairStack;
@@ -609,7 +625,7 @@ function b3CollideCrossPairs(
 		let pair = stack[--stackCount];
 		for (let i = 0; i < 2; ++i) {
 			for (let j = 0; j < 2; ++j) {
-				stackCount = b3VisitPair(arrayA, arrayB, arrayA[pair.a + i], arrayB[pair.b + j], stack, stackCount, context);
+				stackCount = b3VisitPair(arrayA, arrayB, b3NodeAt(pair.a, i), b3NodeAt(pair.b, j), stack, stackCount, context);
 			}
 		}
 	}
@@ -642,14 +658,14 @@ function b3AcquirePairContext(world: b3World, workerIndex: i32): b3PairContext {
 export function b3SelfPairsTask(startIndex: i32, endIndex: i32, workerIndex: i32, world: b3World): void {
 	let bp = world.broadPhase;
 	let tree = bp.trees[b3_dynamicBody];
-	let nodes = tree.nodes;
+	let nodes = changetype<usize>(tree.nodes);
 	let siblingIndices = bp.movedSiblings;
 
 	let pairContext = b3AcquirePairContext(world, workerIndex);
 
 	for (let i = startIndex; i < endIndex; ++i) {
 		let nodeIndex = siblingIndices[i];
-		b3CollideCrossPairs(nodes, nodes, nodes[nodeIndex], nodes[nodeIndex + 1], pairContext);
+		b3CollideCrossPairs(nodes, nodes, b3NodeAt(nodes, nodeIndex), b3NodeAt(nodes, nodeIndex + 1), pairContext);
 	}
 
 	b3FlushCandidatePairs(pairContext);
@@ -736,9 +752,10 @@ export class b3CrossContext {
 export function b3CrossPairsTask(startIndex: i32, endIndex: i32, workerIndex: i32, crossContext: b3CrossContext): void {
 	let world = crossContext.world;
 	let bp = world.broadPhase;
-	let staticNodes = bp.trees[b3_staticBody].nodes;
-	let kinematicNodes = bp.trees[b3_kinematicBody].nodes;
-	let dynamicNodes = bp.trees[b3_dynamicBody].nodes;
+	let staticNodes = changetype<usize>(bp.trees[b3_staticBody].nodes);
+	let kinematicNodes = changetype<usize>(bp.trees[b3_kinematicBody].nodes);
+	let dynamicNodes = changetype<usize>(bp.trees[b3_dynamicBody].nodes);
+	let seeds = changetype<usize>(crossContext.seeds);
 
 	let pairContext = b3AcquirePairContext(world, workerIndex);
 
@@ -748,15 +765,15 @@ export function b3CrossPairsTask(startIndex: i32, endIndex: i32, workerIndex: i3
 
 	pairContext.checkCompounds = crossContext.checkCompounds;
 	for (let i = startIndex; i < staticEnd; ++i) {
-		let seed = crossContext.seeds[i];
-		b3CollideCrossPairs(dynamicNodes, staticNodes, seed.a, seed.b, pairContext);
+		let seed = seeds + <usize>i * sizeof<b3NodePair>();
+		b3CollideCrossPairs(dynamicNodes, staticNodes, seed + offsetof<b3NodePair>("a"), seed + offsetof<b3NodePair>("b"), pairContext);
 	}
 	b3FlushCandidatePairs(pairContext);
 
 	pairContext.checkCompounds = false;
 	for (let i = b3MaxInt(startIndex, crossContext.staticSeedCount); i < endIndex; ++i) {
-		let seed = crossContext.seeds[i];
-		b3CollideCrossPairs(dynamicNodes, kinematicNodes, seed.a, seed.b, pairContext);
+		let seed = seeds + <usize>i * sizeof<b3NodePair>();
+		b3CollideCrossPairs(dynamicNodes, kinematicNodes, seed + offsetof<b3NodePair>("a"), seed + offsetof<b3NodePair>("b"), pairContext);
 	}
 	b3FlushCandidatePairs(pairContext);
 }

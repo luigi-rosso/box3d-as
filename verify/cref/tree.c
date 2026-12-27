@@ -206,10 +206,6 @@ static void emitTree( const char* tag )
 		vvec( tree.leafCenters[i] );
 		vend();
 	}
-
-	vtag( "alias" );
-	vi32( 0 );
-	vend();
 }
 
 static void emitOp( const char* tag, int a, int b )

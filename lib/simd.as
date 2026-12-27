@@ -277,6 +277,21 @@ export type b3AABBV = b3AABB;
   return b3OverlapAABBV(av, node.aabb);
 }
 
+// Whether the nodes at two addresses overlap. A box's fourth lane is another field, so it always passes.
+@inline export function b3OverlapNodesAt(a: usize, b: usize): bool {
+	if (ASC_FEATURE_SIMD) {
+		let lower = f32x4.le(v128.load(a), v128.load(b + 12));
+		let upper = f32x4.le(v128.load(b), v128.load(a + 12));
+		return i32x4.all_true(v128.or(v128.and(lower, upper), i32x4.replace_lane(i32x4.splat(0), 3, -1)));
+	}
+	return load<f32>(a) <= load<f32>(b + 12) &&
+		load<f32>(a + 4) <= load<f32>(b + 16) &&
+		load<f32>(a + 8) <= load<f32>(b + 20) &&
+		load<f32>(b) <= load<f32>(a + 12) &&
+		load<f32>(b + 4) <= load<f32>(a + 16) &&
+		load<f32>(b + 8) <= load<f32>(a + 20);
+}
+
 @inline export function b3OverlapV(a: b3AABB, b: b3AABB): bool {
   return b3OverlapAABBV(a, b);
 }
