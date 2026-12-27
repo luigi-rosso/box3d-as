@@ -14,7 +14,7 @@ import {
 import { B3_ASSERT, B3_NULL_INDEX, UINT16_MAX } from "./core";
 import { B3_GRAPH_COLOR_COUNT } from "./constants";
 import { b3MaxInt } from "./math_functions";
-import { b3BodyType, b3_dynamicBody } from "./types";
+import { b3BodyType, b3JointType, b3_dynamicBody } from "./types";
 import { b3EncodeBodySimIndex } from "./body";
 import { b3Contact, b3ContactSpec, b3_contactTouchingFlag, b3_simMeshContact } from "./contact";
 import { b3World, b3_awakeSet } from "./physics_world";
@@ -59,6 +59,8 @@ export class b3GraphColor {
 
 	// cache friendly arrays
 	jointSims: Array<b3JointSim> = new Array<b3JointSim>();
+	// The type of each joint sim, so sorting them leaves the sims unread
+	jointTypes: Array<b3JointType> = new Array<b3JointType>();
 
 	// This color's first group in the step context's joint groups
 	jointGroupStart: i32 = 0;
@@ -140,6 +142,7 @@ export function b3DestroyGraph(graph: b3ConstraintGraph): void {
 		color.convexContacts = new Array<i32>();
 		color.contacts = new Array<b3ContactSpec>();
 		color.jointSims = new Array<b3JointSim>();
+		color.jointTypes = new Array<b3JointType>();
 	}
 }
 
@@ -330,6 +333,7 @@ export function b3CreateJointInGraph(world: b3World, jointId: i32): b3JointSim {
 
 	let jointSim = b3NewJointSim(world.joints[jointId].type);
 	graph.colors[colorIndex].jointSims.push(jointSim);
+	graph.colors[colorIndex].jointTypes.push(world.joints[jointId].type);
 
 	world.joints[jointId].colorIndex = colorIndex;
 	world.joints[jointId].localIndex = graph.colors[colorIndex].jointSims.length - 1;
@@ -355,6 +359,7 @@ export function b3RemoveJointFromGraph(world: b3World, bodyIdA: i32, bodyIdB: i3
 		b3ClearBit(color.bodySet, <u32>bodyIdB);
 	}
 
+	b3Array_RemoveSwap(color.jointTypes, localIndex);
 	let movedIndex = b3Array_RemoveSwap(color.jointSims, localIndex);
 	if (movedIndex != B3_NULL_INDEX) {
 		// Fix moved joint

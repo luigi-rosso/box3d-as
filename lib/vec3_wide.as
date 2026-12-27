@@ -58,6 +58,31 @@ export struct Vec3V<T> {
 	);
 }
 
+@inline export function addVec<T>(a: Vec3V<T>, b: Vec3V<T>): Vec3V<T> {
+	return Vec3V<T>(add(a.x, b.x), add(a.y, b.y), add(a.z, b.z));
+}
+
+@inline export function subVec<T>(a: Vec3V<T>, b: Vec3V<T>): Vec3V<T> {
+	return Vec3V<T>(sub(a.x, b.x), sub(a.y, b.y), sub(a.z, b.z));
+}
+
+@inline export function negVec<T>(a: Vec3V<T>): Vec3V<T> {
+	return Vec3V<T>(f32x4.neg(a.x), f32x4.neg(a.y), f32x4.neg(a.z));
+}
+
+@inline export function scale<T>(s: T, a: Vec3V<T>): Vec3V<T> {
+	return Vec3V<T>(mul(s, a.x), mul(s, a.y), mul(s, a.z));
+}
+
+// mask ? a : b
+@inline export function select<T>(mask: T, a: T, b: T): T {
+	return v128.bitselect(a, b, mask);
+}
+
+@inline export function selectVec<T>(mask: T, a: Vec3V<T>, b: Vec3V<T>): Vec3V<T> {
+	return Vec3V<T>(select(mask, a.x, b.x), select(mask, a.y, b.y), select(mask, a.z, b.z));
+}
+
 // a + s * b
 @inline export function mulAdd<T>(a: Vec3V<T>, s: T, b: Vec3V<T>): Vec3V<T> {
 	return Vec3V<T>(add(a.x, mul(s, b.x)), add(a.y, mul(s, b.y)), add(a.z, mul(s, b.z)));
@@ -71,4 +96,71 @@ export struct Vec3V<T> {
 // The columns times (x, y, z)
 @inline export function rotate<T>(cX: Vec3V<T>, cY: Vec3V<T>, cZ: Vec3V<T>, x: T, y: T, z: T): Vec3V<T> {
 	return Vec3V<T>(dot3(cX.x, x, cY.x, y, cZ.x, z), dot3(cX.y, x, cY.y, y, cZ.y, z), dot3(cX.z, x, cY.z, y, cZ.z, z));
+}
+
+export struct QuatV<T> {
+	v: Vec3V<T>;
+	s: T;
+	constructor(v: Vec3V<T>, s: T) {
+		this.v = v;
+		this.s = s;
+	}
+}
+
+@inline export function dotQuat<T>(a: QuatV<T>, b: QuatV<T>): T {
+	return add(dot(a.v, b.v), mul(a.s, b.s));
+}
+
+@inline export function mulQuat<T>(a: QuatV<T>, b: QuatV<T>): QuatV<T> {
+	return QuatV<T>(mulAdd(mulAdd(cross(a.v, b.v), a.s, b.v), b.s, a.v), sub(mul(a.s, b.s), dot(a.v, b.v)));
+}
+
+// conjugate(a) * b
+@inline export function invMulQuat<T>(a: QuatV<T>, b: QuatV<T>): QuatV<T> {
+	return QuatV<T>(mulSub(mulAdd(cross(b.v, a.v), a.s, b.v), b.s, a.v), add(mul(a.s, b.s), dot(a.v, b.v)));
+}
+
+@inline export function rotateVec<T>(q: QuatV<T>, v: Vec3V<T>): Vec3V<T> {
+	return mulAdd(v, f32x4.splat(2.0), cross(q.v, mulAdd(cross(q.v, v), q.s, v)));
+}
+
+@inline export function negateQuatIf<T>(mask: T, q: QuatV<T>): QuatV<T> {
+	return QuatV<T>(selectVec(mask, negVec(q.v), q.v), select(mask, f32x4.neg(q.s), q.s));
+}
+
+// b3AbsFloat, which keeps negative zero
+@inline function absFloat<T>(a: T): T {
+	return select(f32x4.lt(a, f32x4.splat(0.0)), f32x4.neg(a), a);
+}
+
+// b3Atan2 of lib/math_functions.as
+export function atan2<T>(y: T, x: T): T {
+	let zero = f32x4.splat(0.0);
+	let ax = absFloat(x);
+	let ay = absFloat(y);
+	let steep = f32x4.gt(ay, ax);
+	let a = f32x4.div(select(steep, ax, ay), select(steep, ay, ax));
+	let s = mul(a, a);
+	let c = mul(s, a);
+	let q = mul(s, s);
+	let r = add(mul(f32x4.splat(0.024840285), q), f32x4.splat(0.18681418));
+	let t = sub(mul(f32x4.splat(-0.094097948), q), f32x4.splat(0.33213072));
+	r = add(mul(add(mul(r, s), t), c), a);
+	r = select(steep, sub(f32x4.splat(1.57079637), r), r);
+	r = select(f32x4.lt(x, zero), sub(f32x4.splat(3.14159274), r), r);
+	r = select(f32x4.lt(y, zero), f32x4.neg(r), r);
+	return v128.andnot(r, v128.and(f32x4.eq(x, zero), f32x4.eq(y, zero)));
+}
+
+// b3GetTwistAngle
+@inline export function twistAngle<T>(q: QuatV<T>): T {
+	let flip = f32x4.lt(q.s, f32x4.splat(0.0));
+	return mul(atan2(select(flip, f32x4.neg(q.v.z), q.v.z), select(flip, f32x4.neg(q.s), q.s)), f32x4.splat(2.0));
+}
+
+// b3GetSwingAngle
+@inline export function swingAngle<T>(q: QuatV<T>): T {
+	let x = f32x4.sqrt(add(mul(q.v.z, q.v.z), mul(q.s, q.s)));
+	let y = f32x4.sqrt(add(mul(q.v.x, q.v.x), mul(q.v.y, q.v.y)));
+	return mul(f32x4.splat(2.0), atan2(y, x));
 }

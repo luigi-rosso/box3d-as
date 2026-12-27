@@ -413,6 +413,7 @@ export function b3TrySleepIsland(world: b3World, islandId: i32): void {
 			let sleepJointIndex = sleepSet.jointSims.length;
 			sleepSet.jointSims.push(awakeJointSim);
 
+			b3Array_RemoveSwap(color.jointTypes, localIndex);
 			let movedIndex = b3Array_RemoveSwap(color.jointSims, localIndex);
 			if (movedIndex != B3_NULL_INDEX) {
 				// fix moved element

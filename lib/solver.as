@@ -66,12 +66,15 @@ import { b3IntegrateRotation, b3ModifiedCross } from "./math_internal";
 import { b3StoreRow } from "./simd";
 import { b3FinalizeMotion4, b3IntegratePositions4, b3IntegrateVelocities4 } from "./integrate_wide";
 import {
-	B3_JOINT_GROUP,
+	b3JointAngularGroup,
 	b3JointGroup,
+	b3MaxJointGroupCount,
 	b3PrepareJointGroup,
 	b3SolveJointGroup,
+	b3SortJointGroups,
 	b3StoreJointGroups,
 	b3WarmStartJointGroup,
+	b3_scalarGroup,
 } from "./joint_wide";
 import { b3FarthestPointOnAABB } from "./aabb";
 import {
@@ -328,19 +331,6 @@ export class b3MeshPrepareSpan {
 	}
 }
 
-// joints aliases the color's jointSims array.
-export class b3JointPrepareSpan {
-	start: i32;
-	count: i32;
-	joints: Array<b3JointSim>;
-
-	constructor(start: i32, count: i32, joints: Array<b3JointSim>) {
-		this.start = start;
-		this.count = count;
-		this.joints = joints;
-	}
-}
-
 const b3_emptyIndices = new StaticArray<i32>(0);
 const b3_emptyWideConstraints = new StaticArray<b3ContactConstraintWide>(0);
 const b3_emptyWideManifolds = new StaticArray<b3ContactManifoldWide>(0);
@@ -348,7 +338,7 @@ const b3_emptyWidePrepareSpans = new StaticArray<b3WidePrepareSpan>(0);
 const b3_emptyContactPrepareSpans = new StaticArray<b3ContactPrepareSpan>(0);
 const b3_emptyMeshPrepareSpans = new StaticArray<b3MeshPrepareSpan>(0);
 const b3_emptyJointGroups = new StaticArray<b3JointGroup>(0);
-const b3_emptyJointPrepareSpans = new StaticArray<b3JointPrepareSpan>(0);
+const b3_emptyJointAngularGroups = new StaticArray<b3JointAngularGroup>(0);
 const b3_emptyStages = new StaticArray<b3SolverStage>(0);
 const b3_emptyManifoldConstraints = new StaticArray<b3ManifoldConstraint>(0);
 const b3_emptyContactConstraints = new StaticArray<b3ContactConstraint>(0);
@@ -419,9 +409,9 @@ export class b3StepContext {
 	wideMeshManifolds: StaticArray<b3ContactManifoldWide> = b3_emptyWideManifolds;
 	wideMeshManifoldStarts: Int32Array = b3_emptyStarts;
 	meshPrepareSpans: StaticArray<b3MeshPrepareSpan> = b3_emptyMeshPrepareSpans;
-	jointPrepareSpans: StaticArray<b3JointPrepareSpan> = b3_emptyJointPrepareSpans;
-	// Spans and blocks count joints in these groups
+	// Joint blocks count these groups; each color's start at its jointGroupStart
 	jointGroups: StaticArray<b3JointGroup> = b3_emptyJointGroups;
+	jointAngularGroups: StaticArray<b3JointAngularGroup> = b3_emptyJointAngularGroups;
 	jointGroupCount: i32 = 0;
 
 	activeColorCount: i32 = 0;
@@ -826,86 +816,65 @@ function b3IntegratePositionsTask(block: b3SolverBlock, context: b3StepContext):
 	return changetype<usize>(context.jointGroups) + <usize>index * sizeof<b3JointGroup>();
 }
 
+@inline function b3JointAngularAddress(context: b3StepContext, index: i32): usize {
+	return changetype<usize>(context.jointAngularGroups) + <usize>index * sizeof<b3JointAngularGroup>();
+}
+
 function b3PrepareJointsTask(block: b3SolverBlock, context: b3StepContext): void {
-	let spans = context.jointPrepareSpans;
-
-	let index = block.startIndex;
 	let endIndex = block.startIndex + <i32>block.count;
-
-	// Find color for start index. Linear search but fast.
-	let colorIndex = 0;
-	while (spans[colorIndex + 1].start <= index) {
-		colorIndex += 1;
-	}
-
-	// Loop over block
-	while (index < endIndex) {
-		let colorStart = spans[colorIndex].start;
-		let colorEndIndex = b3MinInt(spans[colorIndex + 1].start, endIndex);
-		let joints = spans[colorIndex].joints;
-
-		// Loop over color
-		for (; index < colorEndIndex; ++index) {
-			let start = (index - colorStart) * B3_JOINT_GROUP;
-			let end = b3MinInt(start + B3_JOINT_GROUP, joints.length);
-			for (let i = start; i < end; ++i) {
-				b3PrepareJoint(joints[i], context);
-			}
-
-			let wide = false;
-			if (ASC_FEATURE_SIMD) {
-				if (end - start == B3_JOINT_GROUP) {
-					wide = b3PrepareJointGroup<v128>(b3JointGroupAddress(context, index), joints, start, context);
-				}
-			}
-			context.jointGroups[index].wide = wide;
+	for (let index = block.startIndex; index < endIndex; ++index) {
+		ref group = context.jointGroups[index];
+		for (let i = 0; i < group.count; ++i) {
+			b3PrepareJoint(changetype<b3JointSim>(group.joints[i]), context);
 		}
-
-		// Advance to next color
-		colorIndex += 1;
+		if (ASC_FEATURE_SIMD) {
+			if (group.kind != b3_scalarGroup) {
+				b3PrepareJointGroup<v128>(group, b3JointGroupAddress(context, index), b3JointAngularAddress(context, index), context);
+			}
+		}
 	}
 }
 
 function b3WarmStartJointsTask(block: b3SolverBlock, context: b3StepContext): void {
-	let color = context.graph.colors[block.colorIndex];
-	let joints = color.jointSims;
-
-	let endGroup = block.startIndex + <i32>block.count;
-	for (let g = block.startIndex; g < endGroup; ++g) {
+	let index = context.graph.colors[block.colorIndex].jointGroupStart + block.startIndex;
+	let endIndex = index + <i32>block.count;
+	for (; index < endIndex; ++index) {
+		ref group = context.jointGroups[index];
 		if (ASC_FEATURE_SIMD) {
-			let index = color.jointGroupStart + g;
-			if (context.jointGroups[index].wide) {
-				b3WarmStartJointGroup<v128>(b3JointGroupAddress(context, index));
+			if (group.kind != b3_scalarGroup) {
+				b3WarmStartJointGroup<v128>(group.kind, b3JointGroupAddress(context, index), b3JointAngularAddress(context, index));
 				continue;
 			}
 		}
 
-		let endIndex = b3MinInt((g + 1) * B3_JOINT_GROUP, joints.length);
-		for (let i = g * B3_JOINT_GROUP; i < endIndex; ++i) {
-			b3WarmStartJoint(joints[i], context);
+		for (let i = 0; i < group.count; ++i) {
+			b3WarmStartJoint(changetype<b3JointSim>(group.joints[i]), context);
 		}
 	}
 }
 
 function b3SolveJointsTask(block: b3SolverBlock, context: b3StepContext, useBias: bool, workerIndex: i32): void {
-	let color = context.graph.colors[block.colorIndex];
-	let joints = color.jointSims;
-
 	let jointStateBitSet = context.world.taskContexts[workerIndex].jointStateBitSet;
 
-	let endGroup = block.startIndex + <i32>block.count;
-	for (let g = block.startIndex; g < endGroup; ++g) {
+	let index = context.graph.colors[block.colorIndex].jointGroupStart + block.startIndex;
+	let endIndex = index + <i32>block.count;
+	for (; index < endIndex; ++index) {
+		ref group = context.jointGroups[index];
 		if (ASC_FEATURE_SIMD) {
-			let index = color.jointGroupStart + g;
-			if (context.jointGroups[index].wide) {
-				b3SolveJointGroup<v128>(b3JointGroupAddress(context, index), useBias);
+			if (group.kind != b3_scalarGroup) {
+				b3SolveJointGroup<v128>(
+					group.kind,
+					b3JointGroupAddress(context, index),
+					b3JointAngularAddress(context, index),
+					context.inv_h,
+					useBias
+				);
 				continue;
 			}
 		}
 
-		let endIndex = b3MinInt((g + 1) * B3_JOINT_GROUP, joints.length);
-		for (let i = g * B3_JOINT_GROUP; i < endIndex; ++i) {
-			let joint = joints[i];
+		for (let i = 0; i < group.count; ++i) {
+			let joint = changetype<b3JointSim>(group.joints[i]);
 			b3SolveJoint(joint, context, useBias);
 
 			if (
@@ -2123,7 +2092,7 @@ export function b3SolverWorker(context: b3StepContext, workerIndex: i32, part: P
 
 		// Store impulses
 		b3StoreImpulses_Overflow(context);
-		b3StoreJointGroups(context.jointGroups, context.jointGroupCount);
+		b3StoreJointGroups(context.jointGroups, context.jointAngularGroups, context.jointGroupCount);
 
 		syncBits = b3SyncBits(convexSyncIndex, stageIndex);
 		B3_ASSERT(stages[stageIndex].type == b3_stageStoreWideImpulses);
@@ -2208,7 +2177,6 @@ function b3BulletBodyTask(startIndex: i32, endIndex: i32, workerIndex: i32, step
 // Sentinel span arrays; never read.
 const b3_sentinelContactIds = new Array<i32>();
 const b3_sentinelContactSpecs = new Array<b3ContactSpec>();
-const b3_sentinelJointSims = new Array<b3JointSim>();
 const b3_sentinelOrder = new Int32Array(0);
 
 // C takes the per step buffers from the world's stack allocator; these grow only and every reader stays
@@ -2235,7 +2203,6 @@ class b3SolverScratch {
 	manifoldConstraints: StaticArray<b3ManifoldConstraint> = b3_emptyManifoldConstraints;
 	widePrepareSpans: StaticArray<b3WidePrepareSpan> = new StaticArray<b3WidePrepareSpan>(B3_GRAPH_COLOR_COUNT + 1);
 	meshPrepareSpans: StaticArray<b3MeshPrepareSpan> = new StaticArray<b3MeshPrepareSpan>(B3_GRAPH_COLOR_COUNT + 1);
-	jointPrepareSpans: StaticArray<b3JointPrepareSpan> = new StaticArray<b3JointPrepareSpan>(B3_GRAPH_COLOR_COUNT + 1);
 	overflowSpans: StaticArray<b3ContactPrepareSpan> = new StaticArray<b3ContactPrepareSpan>(2);
 	stages: StaticArray<b3SolverStage> = b3_emptyStages;
 	bodyBlocks: StaticArray<b3SyncBlock> = b3_emptySyncBlocks;
@@ -2243,6 +2210,7 @@ class b3SolverScratch {
 	meshBlocks: StaticArray<b3SyncBlock> = b3_emptySyncBlocks;
 	jointBlocks: StaticArray<b3SyncBlock> = b3_emptySyncBlocks;
 	jointGroups: StaticArray<b3JointGroup> = b3_emptyJointGroups;
+	jointAngularGroups: StaticArray<b3JointAngularGroup> = b3_emptyJointAngularGroups;
 	graphColorBlocks: StaticArray<StaticArray<b3SyncBlock>> = new StaticArray<StaticArray<b3SyncBlock>>(B3_GRAPH_COLOR_COUNT);
 	workerContexts: StaticArray<b3WorkerContext> = new StaticArray<b3WorkerContext>(0);
 	workerNames: StaticArray<string> = new StaticArray<string>(0);
@@ -2252,7 +2220,6 @@ class b3SolverScratch {
 		for (let i = 0; i <= B3_GRAPH_COLOR_COUNT; ++i) {
 			this.widePrepareSpans[i] = new b3WidePrepareSpan(0, 0, b3_sentinelContactIds);
 			this.meshPrepareSpans[i] = new b3MeshPrepareSpan(0, 0, b3_sentinelContactSpecs, b3_sentinelOrder);
-			this.jointPrepareSpans[i] = new b3JointPrepareSpan(0, 0, b3_sentinelJointSims);
 		}
 		this.overflowSpans[0] = new b3ContactPrepareSpan(0, 0, b3_sentinelContactSpecs);
 		this.overflowSpans[1] = new b3ContactPrepareSpan(0, 0, b3_sentinelContactSpecs);
@@ -2291,12 +2258,6 @@ function b3SetMeshPrepareSpan(
 	span.orderBase = orderBase;
 }
 
-function b3SetJointPrepareSpan(span: b3JointPrepareSpan, start: i32, count: i32, joints: Array<b3JointSim>): void {
-	span.start = start;
-	span.count = count;
-	span.joints = joints;
-}
-
 @inline function b3GrowCapacity(count: i32): i32 {
 	return count + (count >> 2) + 16;
 }
@@ -2311,10 +2272,6 @@ function b3ReserveInt32Array(a: Int32Array, count: i32): Int32Array {
 
 function b3ReserveSyncBlocks(a: StaticArray<b3SyncBlock>, count: i32): StaticArray<b3SyncBlock> {
 	return a.length >= count ? a : new StaticArray<b3SyncBlock>(b3GrowCapacity(count));
-}
-
-function b3ReserveJointGroups(a: StaticArray<b3JointGroup>, count: i32): StaticArray<b3JointGroup> {
-	return a.length >= count ? a : new StaticArray<b3JointGroup>(b3GrowCapacity(count));
 }
 
 function b3ReserveWideConstraints(
@@ -2390,11 +2347,19 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 
 		// count contacts, joints, and colors
 		let activeColorCount = 0;
+		let maxJointGroupCount = 0;
 		for (let i = 0; i < B3_GRAPH_COLOR_COUNT - 1; ++i) {
 			let perColorContactCount = colors[i].convexContacts.length + colors[i].contacts.length;
 			let perColorJointCount = colors[i].jointSims.length;
 			let occupancyCount = perColorContactCount + perColorJointCount;
 			activeColorCount += occupancyCount > 0 ? 1 : 0;
+			maxJointGroupCount += b3MaxJointGroupCount(perColorJointCount);
+		}
+
+		if (scratch.jointGroups.length < maxJointGroupCount) {
+			let capacity = b3GrowCapacity(maxJointGroupCount);
+			scratch.jointGroups = new StaticArray<b3JointGroup>(capacity);
+			scratch.jointAngularGroups = new StaticArray<b3JointAngularGroup>(capacity);
 		}
 
 		// prepare for move events
@@ -2454,7 +2419,8 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 			colorMeshGroupCounts[c] = colorMeshGroupCount;
 			meshGroupCount += colorMeshGroupCount;
 
-			let colorJointGroupCount = (colorJointCount + B3_JOINT_GROUP - 1) / B3_JOINT_GROUP;
+			color.jointGroupStart = jointGroupCount;
+			let colorJointGroupCount = b3SortJointGroups(color.jointSims, color.jointTypes, scratch.jointGroups, jointGroupCount);
 			colorJointGroupCounts[c] = colorJointGroupCount;
 			jointGroupCount += colorJointGroupCount;
 
@@ -2575,15 +2541,12 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		// at wideContactCount.
 		let widePrepareSpans = scratch.widePrepareSpans;
 		let meshPrepareSpans = scratch.meshPrepareSpans;
-		let jointPrepareSpans = scratch.jointPrepareSpans;
-		scratch.jointGroups = b3ReserveJointGroups(scratch.jointGroups, jointGroupCount);
 
 		// Distribute transient constraints to each graph color and prepare spans
 		{
 			let wideBase = 0;
 			let contactBase = 0;
 			let meshGroupBase = 0;
-			let jointBase = 0;
 			for (let i = 0; i < activeColorCount; ++i) {
 				let j = activeColorIndices[i];
 				let color = colors[j];
@@ -2626,9 +2589,6 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 					contactBase += colorContactCount;
 				}
 
-				b3SetJointPrepareSpan(jointPrepareSpans[i], jointBase, colorJointGroupCounts[i], color.jointSims);
-				color.jointGroupStart = jointBase;
-				jointBase += colorJointGroupCounts[i];
 			}
 
 			// Sentinels
@@ -2639,8 +2599,6 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 			B3_ASSERT(contactBase == meshContactCount);
 			B3_ASSERT(meshGroupBase == meshGroupCount);
 
-			b3SetJointPrepareSpan(jointPrepareSpans[activeColorCount], jointGroupCount, 0, b3_sentinelJointSims);
-			B3_ASSERT(jointBase == jointGroupCount);
 		}
 
 		//// Special span for overflow to allow for function re-use
@@ -2828,8 +2786,8 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		stepContext.wideMeshManifolds = wideMeshManifolds;
 		stepContext.wideMeshManifoldStarts = meshManifoldStarts;
 		stepContext.meshPrepareSpans = meshPrepareSpans;
-		stepContext.jointPrepareSpans = jointPrepareSpans;
 		stepContext.jointGroups = scratch.jointGroups;
+		stepContext.jointAngularGroups = scratch.jointAngularGroups;
 		stepContext.jointGroupCount = jointGroupCount;
 		b3AtomicStoreU32(b3StepAtomic(stepContext, SC_SYNCBITS), 0);
 		b3AtomicStoreInt(b3StepAtomic(stepContext, SC_MAINCLAIMED), 0);
