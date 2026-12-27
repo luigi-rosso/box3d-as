@@ -348,6 +348,8 @@ export class b3World {
 
 	// Id that is incremented every time step
 	stepIndex: u64 = 0;
+	// Counts collide passes, which run even when a step does not solve
+	collideIndex: i32 = 0;
 
 	// Identify islands for splitting as follows:
 	// - I want to split islands so smaller islands can sleep
@@ -1086,6 +1088,8 @@ function b3Collide(context: b3StepContext): void {
 	let world = context.world;
 
 	B3_ASSERT(world.workerCount > 0);
+
+	world.collideIndex += 1;
 
 	// Gather contacts from all the graph colors into a single array for easier parallel-for
 	let touchingCount = 0;

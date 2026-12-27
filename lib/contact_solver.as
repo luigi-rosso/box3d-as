@@ -184,6 +184,11 @@ export struct b3ContactManifoldW4 {
 	padding: FixedArray<i32, 3>;
 
 	points: FixedArray<b3ContactConstraintPointW4, 4>;
+
+	// What a kept group needs of its contacts' points, not in C
+	pointCounts: b3FloatW4 = b3FloatW4();
+	contactBaseSeparations: FixedArray<b3FloatW4, 4>;
+	contactSeparations: FixedArray<b3FloatW4, 4>;
 }
 
 // Solves one contact per lane
@@ -206,8 +211,11 @@ export struct b3ContactConstraintW4 {
 
 	manifoldCount: i32 = 0;
 
-	// Keeps the next constraint's wide fields on 16 byte boundaries, as C's SIMD builds align them
-	padding: FixedArray<i32, 3>;
+	// What the group was loaded from, not in C. The fields fill the 16 bytes C pads.
+	manifoldStart: i32 = 0;
+	collideIndex: i32 = 0;
+	kept: i32 = 0;
+	contactIds: FixedArray<i32, 4>;
 }
 
 // wide version of b3BodyState

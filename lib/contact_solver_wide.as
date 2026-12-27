@@ -45,6 +45,7 @@ import {
 	b3AllZeroAt,
 	b3ColumnsL,
 	b3TransposeL,
+	b3FloatW,
 	b3Vec3W,
 } from "./simd";
 import { b3ArrayData, b3BodySim, b3BodyState, b3DecodeAwakeIndex, b3_identityStates, b3_dynamicFlag } from "./body";
@@ -81,6 +82,10 @@ const CW_FRICTION = offsetof<b3ContactConstraintWide>("friction");
 const CW_ROLLINGRESISTANCE = offsetof<b3ContactConstraintWide>("rollingResistance");
 const CW_RESTITUTION = offsetof<b3ContactConstraintWide>("restitution");
 const CW_MANIFOLDCOUNT = offsetof<b3ContactConstraintWide>("manifoldCount");
+const CW_MANIFOLDSTART = offsetof<b3ContactConstraintWide>("manifoldStart");
+const CW_COLLIDEINDEX = offsetof<b3ContactConstraintWide>("collideIndex");
+const CW_KEPT = offsetof<b3ContactConstraintWide>("kept");
+const CW_CONTACTIDS = offsetof<b3ContactConstraintWide>("contactIds");
 
 const MW_NORMAL = offsetof<b3ContactManifoldWide>("normal");
 const MW_TANGENT1 = offsetof<b3ContactManifoldWide>("tangent1");
@@ -97,6 +102,9 @@ const MW_TANGENTVELOCITY1 = offsetof<b3ContactManifoldWide>("tangentVelocity1");
 const MW_TANGENTVELOCITY2 = offsetof<b3ContactManifoldWide>("tangentVelocity2");
 const MW_POINTCOUNT = offsetof<b3ContactManifoldWide>("pointCount");
 const MW_POINTS = offsetof<b3ContactManifoldWide>("points");
+const MW_POINTCOUNTS = offsetof<b3ContactManifoldWide>("pointCounts");
+const MW_CONTACTBASESEPARATION = offsetof<b3ContactManifoldWide>("contactBaseSeparations");
+const MW_CONTACTSEPARATION = offsetof<b3ContactManifoldWide>("contactSeparations");
 
 const PW_ANCHORA = offsetof<b3ContactConstraintPointWide>("anchorAs");
 const PW_ANCHORB = offsetof<b3ContactConstraintPointWide>("anchorBs");
@@ -357,11 +365,15 @@ const b3_zeroSims = new StaticArray<b3BodySim>(1);
 	return (recycled & (1 << lane)) != 0 ? b3GraphSimPointer(awake, fixed, load<i32>(contact + encoded)) : zero;
 }
 
+@inline function b3StoreUpdatedPoint(point: usize, separation: f32): void {
+	store<f32>(point + MP_SEPARATION, separation);
+	store<f32>(point + MP_NORMALVELOCITY, 0.0);
+	store<bool>(point + MP_PERSISTED, true);
+}
+
 @inline function b3StoreRecycledPoint(point: usize, manifold: usize, pointIndex: i32, recycled: i32, lane: i32, separation: f32): void {
 	if ((recycled & (1 << lane)) != 0 && pointIndex < load<i32>(manifold + M_POINTCOUNT)) {
-		store<f32>(point + MP_SEPARATION, separation);
-		store<f32>(point + MP_NORMALVELOCITY, 0.0);
-		store<bool>(point + MP_PERSISTED, true);
+		b3StoreUpdatedPoint(point, separation);
 	}
 }
 
@@ -447,8 +459,19 @@ function b3PrepareConstraintL<T>(
 	let maxManifoldCount = 0;
 	let anyRolling = false;
 
+	// A group whose contacts were all recycled still holds what store impulses wrote to them last step.
+	// The point count is 0 in a new manifold array.
+	let kept =
+		load<i32>(c0 + CW_COLLIDEINDEX) == world.collideIndex - 1 &&
+		load<i32>(c0 + CW_MANIFOLDSTART) == manifoldBase &&
+		load<i32>(c0 + CW_MANIFOLDCOUNT) == manifoldCount &&
+		load<i32>(manifoldData + <usize>manifoldBase * sizeof<b3ContactManifoldWide>() + MW_POINTCOUNT) != 0;
+
 	for (let lane = 0; lane < 4; ++lane) {
 		let contact = load<usize>(c0 + CW_CONTACTS + <usize>lane * 4);
+		let contactId = contact != 0 ? load<i32>(contact + CT_CONTACTID) : B3_NULL_INDEX;
+		kept = kept && load<i32>(c0 + CW_CONTACTIDS + <usize>lane * 4) == contactId;
+		store<i32>(c0 + CW_CONTACTIDS + <usize>lane * 4, contactId);
 		if (contact != 0) {
 			let indexA = b3DecodeAwakeIndex(load<i32>(contact + CT_ENCODEDBODYSIMA));
 			let indexB = b3DecodeAwakeIndex(load<i32>(contact + CT_ENCODEDBODYSIMB));
@@ -458,6 +481,7 @@ function b3PrepareConstraintL<T>(
 			store<i32>(c0 + CW_INDEXB + <usize>lane * 4, indexB + 1);
 
 			let flags = load<u32>(contact + CT_FLAGS);
+			kept = kept && (flags & (b3_simRecycled | b3_simEnableHitEvent)) == b3_simRecycled;
 			hitEventLanes |= (flags & b3_simEnableHitEvent) != 0 ? 1 << lane : 0;
 			if ((flags & b3_simRecycled) != 0) {
 				recycledLanes |= 1 << lane;
@@ -474,6 +498,9 @@ function b3PrepareConstraintL<T>(
 	}
 
 	store<i32>(c0 + CW_MANIFOLDCOUNT, manifoldCount);
+	store<i32>(c0 + CW_MANIFOLDSTART, manifoldBase);
+	store<i32>(c0 + CW_COLLIDEINDEX, world.collideIndex);
+	store<i32>(c0 + CW_KEPT, kept ? 1 : 0);
 
 	let fixedData: usize = recycledLanes != 0 ? b3SimsData(world.solverSets[b3_staticSet].bodySims) : 0;
 
@@ -631,12 +658,14 @@ function b3PrepareConstraintL<T>(
 			let mk1 = b3LaneManifold(load<usize>(c0 + CW_CONTACTS + 4), manifoldIndex, zeroManifold);
 			let mk2 = b3LaneManifold(load<usize>(c0 + CW_CONTACTS + 8), manifoldIndex, zeroManifold);
 			let mk3 = b3LaneManifold(load<usize>(c0 + CW_CONTACTS + 12), manifoldIndex, zeroManifold);
-			let pointCount = b3MaxInt(
-				b3MaxInt(b3MaxInt(load<i32>(mk0 + M_POINTCOUNT), load<i32>(mk1 + M_POINTCOUNT)), load<i32>(mk2 + M_POINTCOUNT)),
-				load<i32>(mk3 + M_POINTCOUNT)
-			);
-
-			store<i32>(cm0 + MW_POINTCOUNT, pointCount);
+			let pointCount = load<i32>(cm0 + MW_POINTCOUNT);
+			if (!kept) {
+				pointCount = b3MaxInt(
+					b3MaxInt(b3MaxInt(load<i32>(mk0 + M_POINTCOUNT), load<i32>(mk1 + M_POINTCOUNT)), load<i32>(mk2 + M_POINTCOUNT)),
+					load<i32>(mk3 + M_POINTCOUNT)
+				);
+				store<i32>(cm0 + MW_POINTCOUNT, pointCount);
+			}
 
 			let m0 = b3PickLane(l0, mk0, mk1, mk2, mk3);
 			let m1 = b3PickLane(l1, mk0, mk1, mk2, mk3);
@@ -649,54 +678,105 @@ function b3PrepareConstraintL<T>(
 				m2 != zeroManifold ? <f32>1.0 : <f32>0.0,
 				m3 != zeroManifold ? <f32>1.0 : <f32>0.0
 			);
-			let rollingMask = b3AndL(rollingResistanceMask, b3GreaterThanL(activeLanesW, b3SplatL<T>(0.0)));
+			let activeMask = b3GreaterThanL(activeLanesW, b3SplatL<T>(0.0));
+			let rollingMask = b3AndL(rollingResistanceMask, activeMask);
 			b3StoreL<T>(cm + MW_ROLLINGMASK, b3MaskValueL(rollingMask));
 
-			// C transposes the normal, twist, friction and rolling impulse floats of each lane as two rows of four,
-			// so these fields stay contiguous in that order
-			let headerRow = b3GatherRowL<T>(m0, m1, m2, m3, M_NORMAL);
-			let normalX = headerRow.c0;
-			let normalY = headerRow.c1;
-			let normalZ = headerRow.c2;
-			let twistImpulse = headerRow.c3;
-			let impulseRow = b3GatherRowL<T>(m0, m1, m2, m3, M_FRICTIONIMPULSE);
-			let frictionImpulseX = impulseRow.c0;
-			let frictionImpulseY = impulseRow.c1;
-			let frictionImpulseZ = impulseRow.c2;
-			let rollingImpulseX = impulseRow.c3;
-			let rollingImpulseY = b3SetLoadL<T>(m0 + M_ROLLINGIMPULSE + 4, m1 + M_ROLLINGIMPULSE + 4, m2 + M_ROLLINGIMPULSE + 4, m3 + M_ROLLINGIMPULSE + 4);
-			let rollingImpulseZ = b3SetLoadL<T>(m0 + M_ROLLINGIMPULSE + 8, m1 + M_ROLLINGIMPULSE + 8, m2 + M_ROLLINGIMPULSE + 8, m3 + M_ROLLINGIMPULSE + 8);
+			let normalX: T;
+			let normalY: T;
+			let normalZ: T;
+			let twistImpulse: T;
+			let frictionImpulseX: T;
+			let frictionImpulseY: T;
+			let frictionImpulseZ: T;
+			let rollingImpulseX: T;
+			let rollingImpulseY: T;
+			let rollingImpulseZ: T;
+			let tangent1X: T;
+			let tangent1Y: T;
+			let tangent1Z: T;
+			let tangent2X: T;
+			let tangent2Y: T;
+			let tangent2Z: T;
+			let pointCountW: T;
+			if (kept) {
+				normalX = b3LoadL<T>(cm + MW_NORMAL + V_X);
+				normalY = b3LoadL<T>(cm + MW_NORMAL + V_Y);
+				normalZ = b3LoadL<T>(cm + MW_NORMAL + V_Z);
+				tangent1X = b3LoadL<T>(cm + MW_TANGENT1 + V_X);
+				tangent1Y = b3LoadL<T>(cm + MW_TANGENT1 + V_Y);
+				tangent1Z = b3LoadL<T>(cm + MW_TANGENT1 + V_Z);
+				tangent2X = b3LoadL<T>(cm + MW_TANGENT2 + V_X);
+				tangent2Y = b3LoadL<T>(cm + MW_TANGENT2 + V_Y);
+				tangent2Z = b3LoadL<T>(cm + MW_TANGENT2 + V_Z);
+				pointCountW = b3LoadL<T>(cm + MW_POINTCOUNTS);
 
-			// b3PerpW( normal )
-			let perpMask = b3OrL(b3LessThanL(normalX, b3NegL(b3SplatL<T>(0.5))), b3GreaterThanL(normalX, b3SplatL<T>(0.5)));
-			let pX = b3BlendL(b3SplatL<T>(0.0), normalY, perpMask);
-			let pY = b3BlendL(normalZ, b3NegL(normalX), perpMask);
-			let pZ = b3BlendL(b3NegL(normalY), b3SplatL<T>(0.0), perpMask);
-			let perpLengthSquared = b3DotL(pX, pY, pZ, pX, pY, pZ);
-			let perpValid = b3GreaterThanL(perpLengthSquared, b3SplatL<T>(1000.0 * FLT_MIN));
-			let perpScale = b3BlendL(b3SplatL<T>(0.0), b3DivL(b3SplatL<T>(1.0), b3SqrtL(perpLengthSquared)), perpValid);
-			let tangent1X = b3MulL(perpScale, pX);
-			let tangent1Y = b3MulL(perpScale, pY);
-			let tangent1Z = b3MulL(perpScale, pZ);
+				// The contact holds the friction impulse as a vector, so rebuild it as store impulses did
+				let zero = b3SplatL<T>(0.0);
+				let f1 = b3LoadL<T>(cm + MW_FRICTIONIMPULSE + V2_X);
+				let f2 = b3LoadL<T>(cm + MW_FRICTIONIMPULSE + V2_Y);
+				frictionImpulseX = b3BlendL(zero, b3AddL(b3MulL(f1, tangent1X), b3MulL(f2, tangent2X)), activeMask);
+				frictionImpulseY = b3BlendL(zero, b3AddL(b3MulL(f1, tangent1Y), b3MulL(f2, tangent2Y)), activeMask);
+				frictionImpulseZ = b3BlendL(zero, b3AddL(b3MulL(f1, tangent1Z), b3MulL(f2, tangent2Z)), activeMask);
+				twistImpulse = b3BlendL(zero, b3LoadL<T>(cm + MW_TWISTIMPULSE), activeMask);
+				rollingImpulseX = b3LoadL<T>(cm + MW_ROLLINGIMPULSE + V_X);
+				rollingImpulseY = b3LoadL<T>(cm + MW_ROLLINGIMPULSE + V_Y);
+				rollingImpulseZ = b3LoadL<T>(cm + MW_ROLLINGIMPULSE + V_Z);
+			} else {
+				// C transposes the normal, twist, friction and rolling impulse floats of each lane as two rows of four,
+				// so these fields stay contiguous in that order
+				let headerRow = b3GatherRowL<T>(m0, m1, m2, m3, M_NORMAL);
+				normalX = headerRow.c0;
+				normalY = headerRow.c1;
+				normalZ = headerRow.c2;
+				twistImpulse = headerRow.c3;
+				let impulseRow = b3GatherRowL<T>(m0, m1, m2, m3, M_FRICTIONIMPULSE);
+				frictionImpulseX = impulseRow.c0;
+				frictionImpulseY = impulseRow.c1;
+				frictionImpulseZ = impulseRow.c2;
+				rollingImpulseX = impulseRow.c3;
+				rollingImpulseY = b3SetLoadL<T>(m0 + M_ROLLINGIMPULSE + 4, m1 + M_ROLLINGIMPULSE + 4, m2 + M_ROLLINGIMPULSE + 4, m3 + M_ROLLINGIMPULSE + 4);
+				rollingImpulseZ = b3SetLoadL<T>(m0 + M_ROLLINGIMPULSE + 8, m1 + M_ROLLINGIMPULSE + 8, m2 + M_ROLLINGIMPULSE + 8, m3 + M_ROLLINGIMPULSE + 8);
 
-			let tangent2X = b3CrossL(tangent1Y, tangent1Z, normalY, normalZ);
-			let tangent2Y = b3CrossL(tangent1Z, tangent1X, normalZ, normalX);
-			let tangent2Z = b3CrossL(tangent1X, tangent1Y, normalX, normalY);
-			b3StoreL<T>(cm + MW_NORMAL + V_X, normalX);
-			b3StoreL<T>(cm + MW_NORMAL + V_Y, normalY);
-			b3StoreL<T>(cm + MW_NORMAL + V_Z, normalZ);
-			b3StoreL<T>(cm + MW_TANGENT1 + V_X, tangent1X);
-			b3StoreL<T>(cm + MW_TANGENT1 + V_Y, tangent1Y);
-			b3StoreL<T>(cm + MW_TANGENT1 + V_Z, tangent1Z);
-			b3StoreL<T>(cm + MW_TANGENT2 + V_X, tangent2X);
-			b3StoreL<T>(cm + MW_TANGENT2 + V_Y, tangent2Y);
-			b3StoreL<T>(cm + MW_TANGENT2 + V_Z, tangent2Z);
-			let tangentVelocity = b3GatherRow3L<T>(cl0, cl1, cl2, cl3, CT_TANGENTVELOCITY);
-			let tangentVelocityX = tangentVelocity.c0;
-			let tangentVelocityY = tangentVelocity.c1;
-			let tangentVelocityZ = tangentVelocity.c2;
-			b3StoreL<T>(cm + MW_TANGENTVELOCITY1, b3DotL(tangentVelocityX, tangentVelocityY, tangentVelocityZ, tangent1X, tangent1Y, tangent1Z));
-			b3StoreL<T>(cm + MW_TANGENTVELOCITY2, b3DotL(tangentVelocityX, tangentVelocityY, tangentVelocityZ, tangent2X, tangent2Y, tangent2Z));
+				// b3PerpW( normal )
+				let perpMask = b3OrL(b3LessThanL(normalX, b3NegL(b3SplatL<T>(0.5))), b3GreaterThanL(normalX, b3SplatL<T>(0.5)));
+				let pX = b3BlendL(b3SplatL<T>(0.0), normalY, perpMask);
+				let pY = b3BlendL(normalZ, b3NegL(normalX), perpMask);
+				let pZ = b3BlendL(b3NegL(normalY), b3SplatL<T>(0.0), perpMask);
+				let perpLengthSquared = b3DotL(pX, pY, pZ, pX, pY, pZ);
+				let perpValid = b3GreaterThanL(perpLengthSquared, b3SplatL<T>(1000.0 * FLT_MIN));
+				let perpScale = b3BlendL(b3SplatL<T>(0.0), b3DivL(b3SplatL<T>(1.0), b3SqrtL(perpLengthSquared)), perpValid);
+				tangent1X = b3MulL(perpScale, pX);
+				tangent1Y = b3MulL(perpScale, pY);
+				tangent1Z = b3MulL(perpScale, pZ);
+
+				tangent2X = b3CrossL(tangent1Y, tangent1Z, normalY, normalZ);
+				tangent2Y = b3CrossL(tangent1Z, tangent1X, normalZ, normalX);
+				tangent2Z = b3CrossL(tangent1X, tangent1Y, normalX, normalY);
+				b3StoreL<T>(cm + MW_NORMAL + V_X, normalX);
+				b3StoreL<T>(cm + MW_NORMAL + V_Y, normalY);
+				b3StoreL<T>(cm + MW_NORMAL + V_Z, normalZ);
+				b3StoreL<T>(cm + MW_TANGENT1 + V_X, tangent1X);
+				b3StoreL<T>(cm + MW_TANGENT1 + V_Y, tangent1Y);
+				b3StoreL<T>(cm + MW_TANGENT1 + V_Z, tangent1Z);
+				b3StoreL<T>(cm + MW_TANGENT2 + V_X, tangent2X);
+				b3StoreL<T>(cm + MW_TANGENT2 + V_Y, tangent2Y);
+				b3StoreL<T>(cm + MW_TANGENT2 + V_Z, tangent2Z);
+				let tangentVelocity = b3GatherRow3L<T>(cl0, cl1, cl2, cl3, CT_TANGENTVELOCITY);
+				let tangentVelocityX = tangentVelocity.c0;
+				let tangentVelocityY = tangentVelocity.c1;
+				let tangentVelocityZ = tangentVelocity.c2;
+				b3StoreL<T>(cm + MW_TANGENTVELOCITY1, b3DotL(tangentVelocityX, tangentVelocityY, tangentVelocityZ, tangent1X, tangent1Y, tangent1Z));
+				b3StoreL<T>(cm + MW_TANGENTVELOCITY2, b3DotL(tangentVelocityX, tangentVelocityY, tangentVelocityZ, tangent2X, tangent2Y, tangent2Z));
+
+				pointCountW = b3SetL<T>(
+					<f32>load<i32>(m0 + M_POINTCOUNT),
+					<f32>load<i32>(m1 + M_POINTCOUNT),
+					<f32>load<i32>(m2 + M_POINTCOUNT),
+					<f32>load<i32>(m3 + M_POINTCOUNT)
+				);
+				b3StoreL<T>(cm + MW_POINTCOUNTS, pointCountW);
+			}
 
 			b3StoreL<T>(cm + MW_TWISTIMPULSE, b3MulL(warmStartScale, twistImpulse));
 			b3StoreL<T>(cm + MW_ROLLINGIMPULSE + V_X, b3BlendL(b3SplatL<T>(0.0), b3MulL(warmStartScale, rollingImpulseX), rollingMask));
@@ -724,13 +804,6 @@ function b3PrepareConstraintL<T>(
 			let restY = b3AddL(b3SubL(normalY, tY), b3CrossL(zeroW, zeroW, tZ, tX));
 			let restZ = b3AddL(b3SubL(normalZ, tZ), b3CrossL(zeroW, zeroW, tX, tY));
 
-			let pointCountW = b3SetL<T>(
-				<f32>load<i32>(m0 + M_POINTCOUNT),
-				<f32>load<i32>(m1 + M_POINTCOUNT),
-				<f32>load<i32>(m2 + M_POINTCOUNT),
-				<f32>load<i32>(m3 + M_POINTCOUNT)
-			);
-
 			let centerAX = b3SplatL<T>(0.0);
 			let centerAY = b3SplatL<T>(0.0);
 			let centerAZ = b3SplatL<T>(0.0);
@@ -743,50 +816,84 @@ function b3PrepareConstraintL<T>(
 				let cp = cm + MW_POINTS + <usize>pointIndex * sizeof<b3ContactConstraintPointWide>();
 				let pointMask = b3GreaterThanL(pointCountW, b3SplatL<T>(<f32>pointIndex));
 
-				let pointOffset = M_POINTS + <usize>pointIndex * sizeof<b3ManifoldPoint>();
-				let p0 = m0 + pointOffset;
-				let p1 = m1 + pointOffset;
-				let p2 = m2 + pointOffset;
-				let p3 = m3 + pointOffset;
+				let rAX: T;
+				let rAY: T;
+				let rAZ: T;
+				let rBX: T;
+				let rBY: T;
+				let rBZ: T;
+				let rawSeparation = b3SplatL<T>(0.0);
+				let contactBaseSeparation: T;
+				let contactNormalImpulse: T;
+				let p0: usize = 0;
+				let p1: usize = 0;
+				let p2: usize = 0;
+				let p3: usize = 0;
+				let wideOffset = <usize>pointIndex * sizeof<b3FloatW>();
+				if (kept) {
+					rAX = b3LoadL<T>(cp + PW_ANCHORA + V_X);
+					rAY = b3LoadL<T>(cp + PW_ANCHORA + V_Y);
+					rAZ = b3LoadL<T>(cp + PW_ANCHORA + V_Z);
+					rBX = b3LoadL<T>(cp + PW_ANCHORB + V_X);
+					rBY = b3LoadL<T>(cp + PW_ANCHORB + V_Y);
+					rBZ = b3LoadL<T>(cp + PW_ANCHORB + V_Z);
+					contactBaseSeparation = b3LoadL<T>(cm + MW_CONTACTBASESEPARATION + wideOffset);
+					contactNormalImpulse = b3LoadL<T>(cp + PW_NORMALIMPULSE);
+				} else {
+					let pointOffset = M_POINTS + <usize>pointIndex * sizeof<b3ManifoldPoint>();
+					p0 = m0 + pointOffset;
+					p1 = m1 + pointOffset;
+					p2 = m2 + pointOffset;
+					p3 = m3 + pointOffset;
 
-				// C transposes anchorA, anchorB, separation and normalImpulse of each lane as two rows of four
-				let anchorRow = b3GatherRowL<T>(p0, p1, p2, p3, MP_ANCHORA);
-				let pointRow = b3GatherRowL<T>(p0, p1, p2, p3, MP_ANCHORB + 4);
-				let rAX = b3BlendL(b3SplatL<T>(0.0), anchorRow.c0, pointMask);
-				let rAY = b3BlendL(b3SplatL<T>(0.0), anchorRow.c1, pointMask);
-				let rAZ = b3BlendL(b3SplatL<T>(0.0), anchorRow.c2, pointMask);
-				let rBX = b3BlendL(b3SplatL<T>(0.0), anchorRow.c3, pointMask);
-				let rBY = b3BlendL(b3SplatL<T>(0.0), pointRow.c0, pointMask);
-				let rBZ = b3BlendL(b3SplatL<T>(0.0), pointRow.c1, pointMask);
-				let rawSeparation = pointRow.c2;
+					// C transposes anchorA, anchorB, separation and normalImpulse of each lane as two rows of four
+					let anchorRow = b3GatherRowL<T>(p0, p1, p2, p3, MP_ANCHORA);
+					let pointRow = b3GatherRowL<T>(p0, p1, p2, p3, MP_ANCHORB + 4);
+					rAX = b3BlendL(b3SplatL<T>(0.0), anchorRow.c0, pointMask);
+					rAY = b3BlendL(b3SplatL<T>(0.0), anchorRow.c1, pointMask);
+					rAZ = b3BlendL(b3SplatL<T>(0.0), anchorRow.c2, pointMask);
+					rBX = b3BlendL(b3SplatL<T>(0.0), anchorRow.c3, pointMask);
+					rBY = b3BlendL(b3SplatL<T>(0.0), pointRow.c0, pointMask);
+					rBZ = b3BlendL(b3SplatL<T>(0.0), pointRow.c1, pointMask);
+					rawSeparation = pointRow.c2;
+					contactNormalImpulse = pointRow.c3;
+					contactBaseSeparation = b3SetLoadL<T>(p0 + MP_BASESEPARATION, p1 + MP_BASESEPARATION, p2 + MP_BASESEPARATION, p3 + MP_BASESEPARATION);
+					b3StoreL<T>(cm + MW_CONTACTBASESEPARATION + wideOffset, contactBaseSeparation);
+					b3StoreL<T>(cp + PW_ANCHORA + V_X, rAX);
+					b3StoreL<T>(cp + PW_ANCHORA + V_Y, rAY);
+					b3StoreL<T>(cp + PW_ANCHORA + V_Z, rAZ);
+					b3StoreL<T>(cp + PW_ANCHORB + V_X, rBX);
+					b3StoreL<T>(cp + PW_ANCHORB + V_Y, rBY);
+					b3StoreL<T>(cp + PW_ANCHORB + V_Z, rBZ);
+				}
 				if (recycled != 0) {
 					// Keep anchors but update separation, as b3UpdateRecycledManifolds
-					let aX = anchorRow.c0;
-					let aY = anchorRow.c1;
-					let aZ = anchorRow.c2;
-					let bX = anchorRow.c3;
-					let bY = pointRow.c0;
-					let bZ = pointRow.c1;
-					let qAX = b3DotL(matrixA.xx, matrixA.yx, matrixA.zx, aX, aY, aZ);
-					let qAY = b3DotL(matrixA.xy, matrixA.yy, matrixA.zy, aX, aY, aZ);
-					let qAZ = b3DotL(matrixA.xz, matrixA.yz, matrixA.zz, aX, aY, aZ);
-					let qBX = b3DotL(matrixB.xx, matrixB.yx, matrixB.zx, bX, bY, bZ);
-					let qBY = b3DotL(matrixB.xy, matrixB.yy, matrixB.zy, bX, bY, bZ);
-					let qBZ = b3DotL(matrixB.xz, matrixB.yz, matrixB.zz, bX, bY, bZ);
+					let qAX = b3DotL(matrixA.xx, matrixA.yx, matrixA.zx, rAX, rAY, rAZ);
+					let qAY = b3DotL(matrixA.xy, matrixA.yy, matrixA.zy, rAX, rAY, rAZ);
+					let qAZ = b3DotL(matrixA.xz, matrixA.yz, matrixA.zz, rAX, rAY, rAZ);
+					let qBX = b3DotL(matrixB.xx, matrixB.yx, matrixB.zx, rBX, rBY, rBZ);
+					let qBY = b3DotL(matrixB.xy, matrixB.yy, matrixB.zy, rBX, rBY, rBZ);
+					let qBZ = b3DotL(matrixB.xz, matrixB.yz, matrixB.zz, rBX, rBY, rBZ);
 					let updated = b3AddL(
-						b3SetLoadL<T>(p0 + MP_BASESEPARATION, p1 + MP_BASESEPARATION, p2 + MP_BASESEPARATION, p3 + MP_BASESEPARATION),
+						contactBaseSeparation,
 						b3DotL(b3AddL(dcX, b3SubL(qBX, qAX)), b3AddL(dcY, b3SubL(qBY, qAY)), b3AddL(dcZ, b3SubL(qBZ, qAZ)), normalX, normalY, normalZ)
 					);
-					b3StoreRecycledPoint(p0, m0, pointIndex, recycled, l0, b3LaneL(updated, 0));
-					if (!isFloat<T>()) {
-						b3StoreRecycledPoint(p1, m1, pointIndex, recycled, l1, b3LaneL(updated, 1));
-						b3StoreRecycledPoint(p2, m2, pointIndex, recycled, l2, b3LaneL(updated, 2));
-						b3StoreRecycledPoint(p3, m3, pointIndex, recycled, l3, b3LaneL(updated, 3));
+					if (kept) {
+						// Store impulses writes it to the contacts
+						b3StoreL<T>(cm + MW_CONTACTSEPARATION + wideOffset, updated);
+						rawSeparation = updated;
+					} else {
+						b3StoreRecycledPoint(p0, m0, pointIndex, recycled, l0, b3LaneL(updated, 0));
+						if (!isFloat<T>()) {
+							b3StoreRecycledPoint(p1, m1, pointIndex, recycled, l1, b3LaneL(updated, 1));
+							b3StoreRecycledPoint(p2, m2, pointIndex, recycled, l2, b3LaneL(updated, 2));
+							b3StoreRecycledPoint(p3, m3, pointIndex, recycled, l3, b3LaneL(updated, 3));
+						}
+						rawSeparation = b3SetLoadL<T>(p0 + MP_SEPARATION, p1 + MP_SEPARATION, p2 + MP_SEPARATION, p3 + MP_SEPARATION);
 					}
-					rawSeparation = b3SetLoadL<T>(p0 + MP_SEPARATION, p1 + MP_SEPARATION, p2 + MP_SEPARATION, p3 + MP_SEPARATION);
 				}
 				let separation = b3BlendL(b3SplatL<T>(0.0), rawSeparation, pointMask);
-				let normalImpulse = b3BlendL(b3SplatL<T>(0.0), pointRow.c3, pointMask);
+				let normalImpulse = b3BlendL(b3SplatL<T>(0.0), contactNormalImpulse, pointMask);
 
 				// C0 friction center decay. Needed to prevent spinning top drift (GyroscopicPrecession sample).
 				// See details in b3PrepareContacts_Mesh. This code should stay in sync.
@@ -803,12 +910,6 @@ function b3PrepareConstraintL<T>(
 				centerBZ = b3MulAddL(centerBZ, weight, rBZ);
 				totalFrictionWeight = b3AddL(totalFrictionWeight, weight);
 
-				b3StoreL<T>(cp + PW_ANCHORA + V_X, rAX);
-				b3StoreL<T>(cp + PW_ANCHORA + V_Y, rAY);
-				b3StoreL<T>(cp + PW_ANCHORA + V_Z, rAZ);
-				b3StoreL<T>(cp + PW_ANCHORB + V_X, rBX);
-				b3StoreL<T>(cp + PW_ANCHORB + V_Y, rBY);
-				b3StoreL<T>(cp + PW_ANCHORB + V_Z, rBZ);
 				let baseSeparation = b3SubL(separation, b3DotL(b3SubL(rBX, rAX), b3SubL(rBY, rAY), b3SubL(rBZ, rAZ), normalX, normalY, normalZ));
 				b3StoreL<T>(cp + PW_BASESEPARATION, baseSeparation);
 				let restSeparation = b3SubL(b3DotL(restX, restY, restZ, rBX, rBY, rBZ), b3DotL(restX, restY, restZ, rAX, rAY, rAZ));
@@ -2082,6 +2183,7 @@ function b3ApplyRestitutionL<T>(
 	laneManifolds: usize,
 	fixedManifoldCount: i32,
 	manifoldCount: i32,
+	kept: bool,
 	hitEventBitSet: b3BitSet,
 	negHitThreshold: f32
 ): bool {
@@ -2117,6 +2219,9 @@ function b3ApplyRestitutionL<T>(
 			let mp = m + offsetof<b3Manifold>("points") + <usize>pointIndex * sizeof<b3ManifoldPoint>();
 			store<f32>(mp + offsetof<b3ManifoldPoint>("normalImpulse"), load<f32>(cp + PW_NORMALIMPULSE));
 			store<f32>(mp + offsetof<b3ManifoldPoint>("totalNormalImpulse"), load<f32>(cp + PW_TOTALNORMALIMPULSE));
+			if (kept) {
+				b3StoreUpdatedPoint(mp, load<f32>(cm + MW_CONTACTSEPARATION + <usize>pointIndex * sizeof<b3FloatW>()));
+			}
 		}
 	}
 
@@ -2161,6 +2266,7 @@ function b3StoreImpulsesW(
 	for (let i = 0; i < <i32>block.count; ++i) {
 		let c = constraintData + <usize>ci * sizeof<b3ContactConstraintWide>();
 		let manifoldCount = fixedManifoldCount > 0 ? fixedManifoldCount : load<i32>(c + CW_MANIFOLDCOUNT);
+		let kept = load<i32>(c + CW_KEPT) != 0;
 		let cm = manifoldData + <usize>mi * sizeof<b3ContactManifoldWide>();
 
 		// Pay the cache misses up front. The lanes run unrolled, as C's do, so their contacts stay in locals.
@@ -2173,10 +2279,10 @@ function b3StoreImpulsesW(
 		let manifolds2 = contact2 != 0 ? load<usize>(contact2 + CT_MANIFOLDS) : 0;
 		let manifolds3 = contact3 != 0 ? load<usize>(contact3 + CT_MANIFOLDS) : 0;
 
-		let hit0 = b3StoreLaneImpulses(cm, 0, contact0, manifolds0, fixedManifoldCount, manifoldCount, hitEventBitSet, negHitThreshold);
-		let hit1 = b3StoreLaneImpulses(cm, 1, contact1, manifolds1, fixedManifoldCount, manifoldCount, hitEventBitSet, negHitThreshold);
-		let hit2 = b3StoreLaneImpulses(cm, 2, contact2, manifolds2, fixedManifoldCount, manifoldCount, hitEventBitSet, negHitThreshold);
-		let hit3 = b3StoreLaneImpulses(cm, 3, contact3, manifolds3, fixedManifoldCount, manifoldCount, hitEventBitSet, negHitThreshold);
+		let hit0 = b3StoreLaneImpulses(cm, 0, contact0, manifolds0, fixedManifoldCount, manifoldCount, kept, hitEventBitSet, negHitThreshold);
+		let hit1 = b3StoreLaneImpulses(cm, 1, contact1, manifolds1, fixedManifoldCount, manifoldCount, kept, hitEventBitSet, negHitThreshold);
+		let hit2 = b3StoreLaneImpulses(cm, 2, contact2, manifolds2, fixedManifoldCount, manifoldCount, kept, hitEventBitSet, negHitThreshold);
+		let hit3 = b3StoreLaneImpulses(cm, 3, contact3, manifolds3, fixedManifoldCount, manifoldCount, kept, hitEventBitSet, negHitThreshold);
 		hasHitEvents = hasHitEvents || hit0 || hit1 || hit2 || hit3;
 
 		ci += 1;
