@@ -64,6 +64,7 @@ import {
 } from "./math_functions";
 import { b3IntegrateRotation, b3ModifiedCross } from "./math_internal";
 import { b3StoreRow } from "./simd";
+import { b3IntegratePositions4, b3IntegrateVelocities4 } from "./integrate_wide";
 import { b3FarthestPointOnAABB } from "./aabb";
 import {
 	B3_GRAPH_COLOR_COUNT,
@@ -634,8 +635,16 @@ function b3IntegrateVelocitiesTask(block: b3SolverBlock, context: b3StepContext)
 	let gravity = context.world.gravity;
 	let h = context.h;
 
-	let endIndex = block.startIndex + <i32>block.count;
-	for (let i = block.startIndex; i < endIndex; ++i) {
+	let i = block.startIndex;
+	let endIndex = i + <i32>block.count;
+	if (ASC_FEATURE_SIMD) {
+		for (; i + 4 <= endIndex; i += 4) {
+			b3IntegrateVelocities4<v128>(
+				states + <usize>i * sizeof<b3BodyState>(), sims + <usize>i * sizeof<b3BodySim>(), h, gravity
+			);
+		}
+	}
+	for (; i < endIndex; ++i) {
 		let sim = sims + <usize>i * sizeof<b3BodySim>();
 		let state = states + <usize>i * sizeof<b3BodyState>();
 
@@ -736,7 +745,7 @@ function b3IntegrateVelocitiesTask(block: b3SolverBlock, context: b3StepContext)
 	}
 }
 
-function b3IntegratePositionsTask(block: b3SolverBlock, context: b3StepContext): void {
+function b3IntegratePositionsRange(startIndex: i32, endIndex: i32, context: b3StepContext): void {
 	let states = b3ArrayData(context.states);
 	let h = context.h;
 	let maxLinearSpeed = context.maxLinearVelocity;
@@ -744,8 +753,7 @@ function b3IntegratePositionsTask(block: b3SolverBlock, context: b3StepContext):
 	let maxLinearSpeedSquared = maxLinearSpeed * maxLinearSpeed;
 	let maxAngularSpeedSquared = maxAngularSpeed * maxAngularSpeed;
 
-	let endIndex = block.startIndex + <i32>block.count;
-	for (let i = block.startIndex; i < endIndex; ++i) {
+	for (let i = startIndex; i < endIndex; ++i) {
 		let state = load<b3BodyState>(states + <usize>i * sizeof<b3BodyState>());
 
 		let v = state.linearVelocity;
@@ -781,6 +789,25 @@ function b3IntegratePositionsTask(block: b3SolverBlock, context: b3StepContext):
 		b3StoreRow(p + FS_DP, dp.x, dp.y, dp.z, reinterpret<f32>(state.flags));
 		b3StoreRow(p + FS_DQ, dq.v.x, dq.v.y, dq.v.z, dq.s);
 	}
+}
+
+function b3IntegratePositionsTask(block: b3SolverBlock, context: b3StepContext): void {
+	let i = block.startIndex;
+	let endIndex = i + <i32>block.count;
+	if (ASC_FEATURE_SIMD) {
+		let states = b3ArrayData(context.states);
+		let h = context.h;
+		let maxLinearSpeed = context.maxLinearVelocity;
+		let maxAngularSpeed = B3_MAX_ROTATION * context.inv_dt;
+		let maxLinearSquared = maxLinearSpeed * maxLinearSpeed;
+		let maxAngularSquared = maxAngularSpeed * maxAngularSpeed;
+		for (; i + 4 <= endIndex; i += 4) {
+			if (!b3IntegratePositions4<v128>(states + <usize>i * sizeof<b3BodyState>(), h, maxLinearSquared, maxAngularSquared)) {
+				b3IntegratePositionsRange(i, i + 4, context);
+			}
+		}
+	}
+	b3IntegratePositionsRange(i, endIndex, context);
 }
 
 function b3PrepareJointsTask(block: b3SolverBlock, context: b3StepContext): void {
