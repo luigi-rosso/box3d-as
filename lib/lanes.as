@@ -69,7 +69,7 @@ import { b3Manifold, b3ManifoldPoint } from "./collision";
 import { b3GetBit, b3SetBit, b3SetBitCountAndClear } from "./bitset";
 import { b3GetIdCapacity } from "./id_pool";
 import { b3ArrayData, b3BodySim, b3BodyState } from "./body";
-import { b3Contact, b3ContactSpec } from "./contact";
+import { b3Contact, b3ContactSpec, b3PrepareRecycledContact } from "./contact";
 import { b3ContactConstraintWide, b3ContactManifoldWide } from "./contact_solver";
 import { B3_OVERFLOW_INDEX } from "./constraint_graph";
 import {
@@ -1470,6 +1470,7 @@ function b3LaneSolve(t: b3LaneTasks, context: b3StepContext): bool {
 			let last = b3ColorLaneRange(color.wideConstraintCount, color.convexContacts.length, p + 1, lanes);
 			for (let k = first; k < last; ++k) {
 				let contact = contacts[color.convexContacts[k]];
+				b3PrepareRecycledContact(world, contact);
 				b3WriteContact(w, contact);
 				t.packContacts[packedContacts++] = contact.contactId;
 				outputBytes += b3ImpulseBytes(contact.manifolds, contact.manifoldCount);
@@ -1478,6 +1479,7 @@ function b3LaneSolve(t: b3LaneTasks, context: b3StepContext): bool {
 			last = b3ColorLaneRange(color.wideMeshConstraintCount, color.contacts.length, p + 1, lanes);
 			for (let k = first; k < last; ++k) {
 				let contact = contacts[color.contacts[span.order[span.orderBase + k]].contactId];
+				b3PrepareRecycledContact(world, contact);
 				b3WriteContact(w, contact);
 				t.packContacts[packedContacts++] = contact.contactId;
 				outputBytes += b3ImpulseBytes(contact.manifolds, contact.manifoldCount);

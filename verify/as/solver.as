@@ -63,6 +63,7 @@ import {
 	b3_dynamicBody,
 } from "../../lib/box3d";
 import { b3GetWorldFromId } from "../../lib/physics_world";
+import { b3_simRecycleHint, b3_simRecycled } from "../../lib/contact";
 
 export { frameBoundary } from "./common";
 
@@ -267,7 +268,8 @@ function printSolver(): void {
 		vi32(contact.islandIndex);
 		vi32(contact.encodedBodySimA);
 		vi32(contact.encodedBodySimB);
-		vu32(contact.flags);
+		// The recycle bits are the port's own
+		vu32(contact.flags & ~(b3_simRecycled | b3_simRecycleHint));
 		vi32(contact.manifoldCount);
 		for (let m = 0; m < contact.manifoldCount; ++m) {
 			ref manifold = contact.manifolds[m];

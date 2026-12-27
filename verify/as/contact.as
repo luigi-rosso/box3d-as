@@ -80,7 +80,7 @@ import {
 	b3DestroyShape,
 	b3Shape_SetFilter,
 } from "../../lib/shape";
-import { b3Contact, b3Contact_GetData, b3_simMeshContact } from "../../lib/contact";
+import { b3Contact, b3Contact_GetData, b3_simMeshContact, b3_simRecycleHint, b3_simRecycled } from "../../lib/contact";
 import { b3BodyDef, b3ShapeDef } from "../../lib/types";
 
 export { frameBoundary } from "./common";
@@ -619,7 +619,8 @@ function DumpWorld(scene: DriverScene): void {
 		vi32(c.islandId);
 		vi32(c.encodedBodySimA);
 		vi32(c.encodedBodySimB);
-		vu32(c.flags);
+		// The recycle bits are the port's own
+		vu32(c.flags & ~(b3_simRecycled | b3_simRecycleHint));
 		for (let e = 0; e < 2; ++e) {
 			vi32(c.edges[e].bodyId);
 			vi32(c.edges[e].prevKey);

@@ -37,7 +37,7 @@ import { b3SetBit } from "./bitset";
 import { b3FloatW4, b3Vec3W4 } from "./simd";
 import { b3Softness, b3SolverBlock, b3StepContext, b3_overflowBlock } from "./solver";
 import { b3DecodeAwakeIndex, b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } from "./body";
-import { b3_contactStaticFlag, b3_simEnableHitEvent } from "./contact";
+import { b3_contactStaticFlag, b3_simEnableHitEvent, b3PrepareRecycledContact } from "./contact";
 import { b3_awakeSet } from "./physics_world";
 import { B3_OVERFLOW_INDEX } from "./constraint_graph";
 import {
@@ -286,6 +286,8 @@ export function b3PrepareContacts_Mesh(block: b3SolverBlock, context: b3StepCont
 			let contactId = specs[localIndex].contactId;
 			let contact = world.contacts[contactId];
 			B3_ASSERT(contact.contactId == contactId);
+
+			b3PrepareRecycledContact(world, contact);
 
 			let indexA = b3DecodeAwakeIndex(contact.encodedBodySimA);
 			let indexB = b3DecodeAwakeIndex(contact.encodedBodySimB);

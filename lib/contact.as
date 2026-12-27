@@ -22,6 +22,10 @@ import {
 	b3Transform,
 	b3Vec3,
 	b3WorldTransform,
+	b3Conjugate,
+	b3Dot,
+	b3MulQuat,
+	b3Pos,
 } from "./math_functions";
 import { b3ChildShape, b3LocalManifold, b3LocalManifoldPoint, b3Manifold, b3ManifoldPoint, b3SATCache, b3SimplexCache } from "./collision";
 import {
@@ -167,6 +171,13 @@ export const b3_relativeTransformValid: b3ContactFlags = 0x00800000;
 
 // Enable speculative contact points
 export const b3_enableSpeculativePoints: b3ContactFlags = 0x01000000;
+
+// Later than our Box3D commit: the narrow phase recycled this contact and left the manifold separation update to the
+// contact solver prepare stage, which clears this.
+export const b3_simRecycled: b3ContactFlags = 0x02000000;
+
+// Recycled last step, a hint not to load the manifold ahead in the narrow phase
+export const b3_simRecycleHint: b3ContactFlags = 0x04000000;
 
 // A contact edge is used to connect bodies and contacts together
 // in a contact graph where each body is a node and each contact
@@ -1229,4 +1240,50 @@ export function b3UpdateContact(
 	}
 
 	return touching;
+}
+
+export function b3UpdateRecycledManifolds(contact: b3Contact, transformA: b3WorldTransform, centerA: b3Pos, transformB: b3WorldTransform, centerB: b3Pos): void {
+	let dqA = b3MulQuat(transformA.q, b3Conjugate(contact.cachedRotationA));
+	let dqB = b3MulQuat(transformB.q, b3Conjugate(contact.cachedRotationB));
+	let matrixA = b3MakeMatrixFromQuat(dqA);
+	let matrixB = b3MakeMatrixFromQuat(dqB);
+
+	// Minimize round-off
+	let dc = b3SubPos(centerB, centerA);
+
+	let manifoldCount = contact.manifoldCount;
+	for (let manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
+		ref manifold = contact.manifolds[manifoldIndex];
+		let normal = manifold.normal;
+
+		let pointCount = manifold.pointCount;
+		for (let pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
+			// Keep anchors but update separation, same as sub-stepping. This eliminates jitter.
+			ref mp = manifold.points[pointIndex];
+			let rA = b3MulMV(matrixA, mp.anchorA);
+			let rB = b3MulMV(matrixB, mp.anchorB);
+			let dp = b3Add(dc, b3Sub(rB, rA));
+			mp.separation = mp.baseSeparation + b3Dot(dp, normal);
+			mp.normalVelocity = 0.0;
+			mp.persisted = true;
+		}
+	}
+}
+
+// Graph contacts only have awake and static bodies
+export function b3PrepareRecycledContact(world: b3World, contact: b3Contact): void {
+	if ((contact.flags & b3_simRecycled) == 0) {
+		return;
+	}
+
+	let awakeSims = world.solverSets[b3_awakeSet].bodySims;
+	let staticSims = world.solverSets[b3_staticSet].bodySims;
+	let encodedA = contact.encodedBodySimA;
+	let encodedB = contact.encodedBodySimB;
+	let simsA = encodedA >= 0 ? awakeSims : staticSims;
+	let simsB = encodedB >= 0 ? awakeSims : staticSims;
+	let indexA = encodedA >= 0 ? encodedA : -encodedA - 2;
+	let indexB = encodedB >= 0 ? encodedB : -encodedB - 2;
+	b3UpdateRecycledManifolds(contact, simsA[indexA].transform, simsA[indexA].center, simsB[indexB].transform, simsB[indexB].center);
+	contact.flags &= ~b3_simRecycled;
 }

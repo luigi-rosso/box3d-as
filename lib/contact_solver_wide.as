@@ -6,7 +6,7 @@
 // They read and write the wide constraints in place through their field offsets, as C does through pointers.
 
 import { B3_ASSERT, B3_NULL_INDEX, FLT_EPSILON, FLT_MIN } from "./core";
-import { b3Matrix3, b3MaxInt, b3MinInt } from "./math_functions";
+import { b3Matrix3, b3MaxInt, b3MinInt, b3WorldTransform } from "./math_functions";
 import { b3Manifold, b3ManifoldPoint } from "./collision";
 import { B3_MIN_FRICTION_WEIGHT, B3_SPECULATIVE_DISTANCE } from "./constants";
 import { b3BitSet, b3SetBit } from "./bitset";
@@ -48,7 +48,8 @@ import {
 	b3Vec3W,
 } from "./simd";
 import { b3ArrayData, b3BodySim, b3BodyState, b3DecodeAwakeIndex, b3_identityStates, b3_dynamicFlag } from "./body";
-import { b3Contact, b3_simEnableHitEvent } from "./contact";
+import { b3Contact, b3_simEnableHitEvent, b3_simRecycled } from "./contact";
+import { b3_staticSet } from "./physics_world";
 import { b3SolverBlock, b3StepContext } from "./solver";
 import {
 	b3Vec2W,
@@ -137,6 +138,8 @@ const CT_ENCODEDBODYSIMA = offsetof<b3Contact>("encodedBodySimA");
 const CT_ENCODEDBODYSIMB = offsetof<b3Contact>("encodedBodySimB");
 const CT_ROLLINGRESISTANCE = offsetof<b3Contact>("rollingResistance");
 const CT_TANGENTVELOCITY = offsetof<b3Contact>("tangentVelocity");
+const CT_CACHEDROTATIONA = offsetof<b3Contact>("cachedRotationA");
+const CT_CACHEDROTATIONB = offsetof<b3Contact>("cachedRotationB");
 const M_POINTS = offsetof<b3Manifold>("points");
 const M_NORMAL = offsetof<b3Manifold>("normal");
 const M_FRICTIONIMPULSE = offsetof<b3Manifold>("frictionImpulse");
@@ -144,8 +147,13 @@ const M_ROLLINGIMPULSE = offsetof<b3Manifold>("rollingImpulse");
 const M_POINTCOUNT = offsetof<b3Manifold>("pointCount");
 const MP_ANCHORA = offsetof<b3ManifoldPoint>("anchorA");
 const MP_ANCHORB = offsetof<b3ManifoldPoint>("anchorB");
+const MP_SEPARATION = offsetof<b3ManifoldPoint>("separation");
+const MP_BASESEPARATION = offsetof<b3ManifoldPoint>("baseSeparation");
+const MP_PERSISTED = offsetof<b3ManifoldPoint>("persisted");
 const MP_NORMALVELOCITY = offsetof<b3ManifoldPoint>("normalVelocity");
 const MP_TOTALNORMALIMPULSE = offsetof<b3ManifoldPoint>("totalNormalImpulse");
+const BSIM_ROTATION = offsetof<b3BodySim>("transform") + offsetof<b3WorldTransform>("q");
+const BSIM_CENTER = offsetof<b3BodySim>("center");
 const BSIM_INVMASS = offsetof<b3BodySim>("invMass");
 const BSIM_INVINERTIA = offsetof<b3BodySim>("invInertiaWorld");
 const M3_CX = offsetof<b3Matrix3>("cx");
@@ -340,6 +348,69 @@ const b3_zeroSims = new StaticArray<b3BodySim>(1);
 	return load<f32>(p) > 0.0 || load<f32>(p + 4) > 0.0 || load<f32>(p + 8) > 0.0 || load<f32>(p + 12) > 0.0;
 }
 
+// The sim of a recycled lane's body, awake or static
+@inline function b3GraphSimPointer(awake: usize, fixed: usize, encoded: i32): usize {
+	return encoded >= 0 ? awake + <usize>encoded * sizeof<b3BodySim>() : fixed + <usize>(-encoded - 2) * sizeof<b3BodySim>();
+}
+
+@inline function b3RecycledSim(contact: usize, encoded: usize, awake: usize, fixed: usize, recycled: i32, lane: i32, zero: usize): usize {
+	return (recycled & (1 << lane)) != 0 ? b3GraphSimPointer(awake, fixed, load<i32>(contact + encoded)) : zero;
+}
+
+@inline function b3StoreRecycledPoint(point: usize, manifold: usize, pointIndex: i32, recycled: i32, lane: i32, separation: f32): void {
+	if ((recycled & (1 << lane)) != 0 && pointIndex < load<i32>(manifold + M_POINTCOUNT)) {
+		store<f32>(point + MP_SEPARATION, separation);
+		store<f32>(point + MP_NORMALVELOCITY, 0.0);
+		store<bool>(point + MP_PERSISTED, true);
+	}
+}
+
+struct b3Matrix3L<T> {
+	xx: T;
+	xy: T;
+	xz: T;
+	yx: T;
+	yy: T;
+	yz: T;
+	zx: T;
+	zy: T;
+	zz: T;
+}
+
+// b3MakeMatrixFromQuat( b3MulQuat( q, b3Conjugate( cached ) ) ), with their operation order
+@inline function b3DeltaMatrixL<T>(q: b3ColumnsL<T>, cached: b3ColumnsL<T>): b3Matrix3L<T> {
+	let cX = b3NegL(cached.c0);
+	let cY = b3NegL(cached.c1);
+	let cZ = b3NegL(cached.c2);
+	let x = b3MulAddL(b3MulAddL(b3CrossL(q.c1, q.c2, cY, cZ), q.c3, cX), cached.c3, q.c0);
+	let y = b3MulAddL(b3MulAddL(b3CrossL(q.c2, q.c0, cZ, cX), q.c3, cY), cached.c3, q.c1);
+	let z = b3MulAddL(b3MulAddL(b3CrossL(q.c0, q.c1, cX, cY), q.c3, cZ), cached.c3, q.c2);
+	let s = b3SubL(b3MulL(q.c3, cached.c3), b3DotL(q.c0, q.c1, q.c2, cX, cY, cZ));
+
+	let xx = b3MulL(x, x);
+	let yy = b3MulL(y, y);
+	let zz = b3MulL(z, z);
+	let xy = b3MulL(x, y);
+	let xz = b3MulL(x, z);
+	let xw = b3MulL(x, s);
+	let yz = b3MulL(y, z);
+	let yw = b3MulL(y, s);
+	let zw = b3MulL(z, s);
+	let one = b3SplatL<T>(1.0);
+	let two = b3SplatL<T>(2.0);
+	let m: b3Matrix3L<T>;
+	m.xx = b3SubL(one, b3MulL(two, b3AddL(yy, zz)));
+	m.xy = b3MulL(two, b3AddL(xy, zw));
+	m.xz = b3MulL(two, b3SubL(xz, yw));
+	m.yx = b3MulL(two, b3SubL(xy, zw));
+	m.yy = b3SubL(one, b3MulL(two, b3AddL(xx, zz)));
+	m.yz = b3MulL(two, b3AddL(yz, xw));
+	m.zx = b3MulL(two, b3AddL(xz, yw));
+	m.zy = b3MulL(two, b3SubL(yz, xw));
+	m.zz = b3SubL(one, b3MulL(two, b3AddL(xx, yy)));
+	return m;
+}
+
 // C stores the constraint stream [c1 m11 m12 c2 m21 ...] and walks it by byte offsets. The port splits it into a
 // constraint array and a manifold array: a constraint at index ci owns the manifolds from its first manifold index.
 // b3GetManifoldsW, b3GetConstraintW and b3NextConstraintW become that index arithmetic.
@@ -372,6 +443,7 @@ function b3PrepareConstraintL<T>(
 	let zeroContact = changetype<usize>(b3_zeroContact);
 	let zeroManifold = changetype<usize>(b3_zeroManifolds);
 	let hitEventLanes = 0;
+	let recycledLanes = 0;
 	let maxManifoldCount = 0;
 	let anyRolling = false;
 
@@ -385,7 +457,12 @@ function b3PrepareConstraintL<T>(
 			store<i32>(c0 + CW_INDEXA + <usize>lane * 4, indexA + 1);
 			store<i32>(c0 + CW_INDEXB + <usize>lane * 4, indexB + 1);
 
-			hitEventLanes |= (load<u32>(contact + CT_FLAGS) & b3_simEnableHitEvent) != 0 ? 1 << lane : 0;
+			let flags = load<u32>(contact + CT_FLAGS);
+			hitEventLanes |= (flags & b3_simEnableHitEvent) != 0 ? 1 << lane : 0;
+			if ((flags & b3_simRecycled) != 0) {
+				recycledLanes |= 1 << lane;
+				store<u32>(contact + CT_FLAGS, flags & ~b3_simRecycled);
+			}
 			maxManifoldCount = b3MaxInt(maxManifoldCount, contactManifoldCount);
 
 			// b3AllZeroW( c->rollingResistance ) == false, which the lanes share
@@ -397,6 +474,8 @@ function b3PrepareConstraintL<T>(
 	}
 
 	store<i32>(c0 + CW_MANIFOLDCOUNT, manifoldCount);
+
+	let fixedData: usize = recycledLanes != 0 ? b3SimsData(world.solverSets[b3_staticSet].bodySims) : 0;
 
 	for (let lane = 0; lane < b3LaneCountL<T>(); ++lane) {
 		let c = c0 + <usize>lane * 4;
@@ -509,6 +588,39 @@ function b3PrepareConstraintL<T>(
 		}
 
 		let rollingResistanceMask = b3GreaterThanL(rollingResistance, b3SplatL<T>(0.0));
+
+		// The lanes this kernel updates the manifolds of
+		let recycled = isFloat<T>() ? recycledLanes & (1 << lane) : recycledLanes;
+		let matrixA: b3Matrix3L<T>;
+		let matrixB: b3Matrix3L<T>;
+		let dcX = b3SplatL<T>(0.0);
+		let dcY = b3SplatL<T>(0.0);
+		let dcZ = b3SplatL<T>(0.0);
+		if (recycled != 0) {
+			let rA0 = b3RecycledSim(cl0, CT_ENCODEDBODYSIMA, simData, fixedData, recycled, l0, zeroSim);
+			let rA1 = b3RecycledSim(cl1, CT_ENCODEDBODYSIMA, simData, fixedData, recycled, l1, zeroSim);
+			let rA2 = b3RecycledSim(cl2, CT_ENCODEDBODYSIMA, simData, fixedData, recycled, l2, zeroSim);
+			let rA3 = b3RecycledSim(cl3, CT_ENCODEDBODYSIMA, simData, fixedData, recycled, l3, zeroSim);
+			let rB0 = b3RecycledSim(cl0, CT_ENCODEDBODYSIMB, simData, fixedData, recycled, l0, zeroSim);
+			let rB1 = b3RecycledSim(cl1, CT_ENCODEDBODYSIMB, simData, fixedData, recycled, l1, zeroSim);
+			let rB2 = b3RecycledSim(cl2, CT_ENCODEDBODYSIMB, simData, fixedData, recycled, l2, zeroSim);
+			let rB3 = b3RecycledSim(cl3, CT_ENCODEDBODYSIMB, simData, fixedData, recycled, l3, zeroSim);
+			matrixA = b3DeltaMatrixL<T>(
+				b3GatherRowL<T>(rA0, rA1, rA2, rA3, BSIM_ROTATION),
+				b3GatherRowL<T>(cl0, cl1, cl2, cl3, CT_CACHEDROTATIONA)
+			);
+			matrixB = b3DeltaMatrixL<T>(
+				b3GatherRowL<T>(rB0, rB1, rB2, rB3, BSIM_ROTATION),
+				b3GatherRowL<T>(cl0, cl1, cl2, cl3, CT_CACHEDROTATIONB)
+			);
+
+			// Minimize round-off
+			let centerA = b3GatherRow3L<T>(rA0, rA1, rA2, rA3, BSIM_CENTER);
+			let centerB = b3GatherRow3L<T>(rB0, rB1, rB2, rB3, BSIM_CENTER);
+			dcX = b3SubL(centerB.c0, centerA.c0);
+			dcY = b3SubL(centerB.c1, centerA.c1);
+			dcZ = b3SubL(centerB.c2, centerA.c2);
+		}
 
 		for (let manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
 			let cm0 = manifoldData + <usize>(manifoldBase + manifoldIndex) * sizeof<b3ContactManifoldWide>();
@@ -646,7 +758,34 @@ function b3PrepareConstraintL<T>(
 				let rBX = b3BlendL(b3SplatL<T>(0.0), anchorRow.c3, pointMask);
 				let rBY = b3BlendL(b3SplatL<T>(0.0), pointRow.c0, pointMask);
 				let rBZ = b3BlendL(b3SplatL<T>(0.0), pointRow.c1, pointMask);
-				let separation = b3BlendL(b3SplatL<T>(0.0), pointRow.c2, pointMask);
+				let rawSeparation = pointRow.c2;
+				if (recycled != 0) {
+					// Keep anchors but update separation, as b3UpdateRecycledManifolds
+					let aX = anchorRow.c0;
+					let aY = anchorRow.c1;
+					let aZ = anchorRow.c2;
+					let bX = anchorRow.c3;
+					let bY = pointRow.c0;
+					let bZ = pointRow.c1;
+					let qAX = b3DotL(matrixA.xx, matrixA.yx, matrixA.zx, aX, aY, aZ);
+					let qAY = b3DotL(matrixA.xy, matrixA.yy, matrixA.zy, aX, aY, aZ);
+					let qAZ = b3DotL(matrixA.xz, matrixA.yz, matrixA.zz, aX, aY, aZ);
+					let qBX = b3DotL(matrixB.xx, matrixB.yx, matrixB.zx, bX, bY, bZ);
+					let qBY = b3DotL(matrixB.xy, matrixB.yy, matrixB.zy, bX, bY, bZ);
+					let qBZ = b3DotL(matrixB.xz, matrixB.yz, matrixB.zz, bX, bY, bZ);
+					let updated = b3AddL(
+						b3SetLoadL<T>(p0 + MP_BASESEPARATION, p1 + MP_BASESEPARATION, p2 + MP_BASESEPARATION, p3 + MP_BASESEPARATION),
+						b3DotL(b3AddL(dcX, b3SubL(qBX, qAX)), b3AddL(dcY, b3SubL(qBY, qAY)), b3AddL(dcZ, b3SubL(qBZ, qAZ)), normalX, normalY, normalZ)
+					);
+					b3StoreRecycledPoint(p0, m0, pointIndex, recycled, l0, b3LaneL(updated, 0));
+					if (!isFloat<T>()) {
+						b3StoreRecycledPoint(p1, m1, pointIndex, recycled, l1, b3LaneL(updated, 1));
+						b3StoreRecycledPoint(p2, m2, pointIndex, recycled, l2, b3LaneL(updated, 2));
+						b3StoreRecycledPoint(p3, m3, pointIndex, recycled, l3, b3LaneL(updated, 3));
+					}
+					rawSeparation = b3SetLoadL<T>(p0 + MP_SEPARATION, p1 + MP_SEPARATION, p2 + MP_SEPARATION, p3 + MP_SEPARATION);
+				}
+				let separation = b3BlendL(b3SplatL<T>(0.0), rawSeparation, pointMask);
 				let normalImpulse = b3BlendL(b3SplatL<T>(0.0), pointRow.c3, pointMask);
 
 				// C0 friction center decay. Needed to prevent spinning top drift (GyroscopicPrecession sample).

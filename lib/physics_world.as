@@ -175,6 +175,9 @@ import {
 	b3_simStartedTouching,
 	b3_simStoppedTouching,
 	b3_simTouchingFlag,
+	b3UpdateRecycledManifolds,
+	b3_simRecycleHint,
+	b3_simRecycled,
 } from "./contact";
 import { b3MeshContactFitsPart } from "./mesh_contact";
 import { b3Island, b3LinkContact, b3UnlinkContact } from "./island";
@@ -816,7 +819,7 @@ export function b3SetLaneCollide(fcn: b3LaneCollideFcn?): void {
 	let sum = load<u32>(at) + load<u32>(at + 64) + load<u32>(at + 128) + load<u32>(at + 192);
 	sum += load<u32>(shapeA) + load<u32>(shapeA + 64) + load<u32>(shapeA + 128);
 	sum += load<u32>(shapeB) + load<u32>(shapeB + 64) + load<u32>(shapeB + 128);
-	if (contact.manifoldCount > 0) {
+	if (contact.manifoldCount > 0 && (contact.flags & b3_simRecycleHint) == 0) {
 		let manifold = changetype<usize>(contact.manifolds);
 		sum += load<u32>(manifold) + load<u32>(manifold + 64) + load<u32>(manifold + 128) + load<u32>(manifold + 192);
 	}
@@ -845,6 +848,10 @@ export function b3CollideTask(startIndex: i32, endIndex: i32, workerIndex: i32, 
 	let recycleDistance = world.contactRecycleDistance;
 	let speculativeDistance = B3_SPECULATIVE_DISTANCE();
 	let recycleDistanceNonTouching = b3MinFloat(recycleDistance, speculativeDistance);
+
+	// Touching contacts are in the constraint graph, so the solver's prepare stage reaches them if it runs. A lane's
+	// replica has no time step, so it updates in place.
+	let deferRecycledUpdate = stepContext.dt > 0.0;
 
 	let simData = awakeSims.dataStart;
 	let ahead: u32 = 0;
@@ -943,29 +950,14 @@ export function b3CollideTask(startIndex: i32, endIndex: i32, workerIndex: i32, 
 
 				let arcSq: f32 = 4.0 * b3LengthSquared(arc);
 				if (arcSq < slack * slack) {
-					let dqA = b3MulQuat(transformA.q, b3Conjugate(contact.cachedRotationA));
-					let dqB = b3MulQuat(transformB.q, b3Conjugate(contact.cachedRotationB));
-					let matrixA = b3MakeMatrixFromQuat(dqA);
-					let matrixB = b3MakeMatrixFromQuat(dqB);
-
-					// Minimize round-off
-					let dc = b3SubPos(simsB[simIndexB].center, simsA[simIndexA].center);
+					contact.flags |= b3_simRecycleHint;
 
 					let manifoldCount = contact.manifoldCount;
-					for (let manifoldIndex = 0; manifoldIndex < manifoldCount; ++manifoldIndex) {
-						ref manifold = contact.manifolds[manifoldIndex];
-						let normal = manifold.normal;
-
-						let pointCount = manifold.pointCount;
-						for (let pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
-							// Keep anchors but update separation, same as sub-stepping. This eliminates jitter.
-							ref mp = manifold.points[pointIndex];
-							let rA = b3MulMV(matrixA, mp.anchorA);
-							let rB = b3MulMV(matrixB, mp.anchorB);
-							let dp = b3Add(dc, b3Sub(rB, rA));
-							mp.separation = mp.baseSeparation + b3Dot(dp, normal);
-							mp.normalVelocity = 0.0;
-							mp.persisted = true;
+					if (manifoldCount > 0) {
+						if (deferRecycledUpdate) {
+							contact.flags |= b3_simRecycled;
+						} else {
+							b3UpdateRecycledManifolds(contact, transformA, simsA[simIndexA].center, transformB, simsB[simIndexB].center);
 						}
 					}
 
@@ -1002,6 +994,7 @@ export function b3CollideTask(startIndex: i32, endIndex: i32, workerIndex: i32, 
 		}
 
 		// Caching for contact recycling.
+		contact.flags &= ~(b3_simRecycled | b3_simRecycleHint);
 		contact.cachedRotationA = transformA.q;
 		contact.cachedRotationB = transformB.q;
 		contact.cachedRelativePose = b3InvMulWorldTransforms(transformA, transformB);
