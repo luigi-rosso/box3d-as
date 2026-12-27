@@ -27,6 +27,7 @@ import {
   b3ContainsHashedKey,
   b3GetHashSetBytes,
 } from "../../lib/table";
+import { b3AddPair, b3ContainsPair, b3PairSet, b3RemovePair } from "../../lib/pair_set";
 
 export { frameBoundary } from "./common";
 
@@ -105,6 +106,36 @@ export function begin(): void {
   for (let i = 0; i < 6; ++i) {
     vtag("pair");
     vu64(b3ShapePairKey(pairs[3 * i], pairs[3 * i + 1], pairs[3 * i + 2]));
+    vend();
+  }
+
+  emitPairSet();
+}
+
+// lib/pair_set.as against C's hash set, dense enough that rows overflow
+function emitPairSet(): void {
+  let pairSet = new b3PairSet(16);
+  for (let k = 0; k < 6000; ++k) {
+    let s1 = vrandint(0, 60);
+    let s2 = vrandint(0, 60);
+    let c = vrand32() % 8 == 0 ? vrandint(0, 3) : 0;
+    let roll = vrand32() % 4;
+    let removing = k < 3000 ? roll == 0 : roll != 0;
+    if (s1 == s2) {
+      continue;
+    }
+    let key = b3ShapePairKey(s1, s2, c);
+    let found = b3ContainsPair(pairSet, key);
+    if (removing) {
+      b3RemovePair(pairSet, key);
+    } else if (!found) {
+      b3AddPair(pairSet, key);
+    }
+    vtag("pairset");
+    vu64(key);
+    vbool(found);
+    vbool(b3ContainsPair(pairSet, key));
+    vu32(pairSet.count);
     vend();
   }
 }

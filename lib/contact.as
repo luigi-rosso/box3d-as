@@ -46,7 +46,8 @@ import {
 } from "./types";
 import { b3AllocId, b3FreeId } from "./id_pool";
 import { b3Array_RemoveSwap } from "./container";
-import { b3AddKey, b3RemoveKey, b3ShapePairKey } from "./table";
+import { b3AddPair, b3RemovePair } from "./pair_set";
+import { b3ShapePairKey } from "./table";
 import { b3EncodeBodySimIndex, b3WakeBody, b3_enableContactRecycling } from "./body";
 import { b3GetCompoundChildInto, b3GetCompoundChildType } from "./compound";
 import { b3RemoveContactFromGraph } from "./constraint_graph";
@@ -565,7 +566,7 @@ export function b3CreateContact(world: b3World, shapeA: b3Shape, shapeB: b3Shape
 
 	// Add to pair set for fast lookup
 	let pairKey = b3ShapePairKey(shapeIdA, shapeIdB, childIndex);
-	b3AddKey(world.broadPhase.pairSet, pairKey);
+	b3AddPair(world.broadPhase.pairSet, pairKey);
 
 	// Contacts are created as non-touching. Later if they are found to be touching
 	// they will link islands and be moved into the constraint graph.
@@ -607,7 +608,7 @@ export function b3CreateContact(world: b3World, shapeA: b3Shape, shapeB: b3Shape
 export function b3DestroyContact(world: b3World, contact: b3Contact, wakeBodies: bool): void {
 	// Remove pair from set
 	let pairKey = b3ShapePairKey(contact.shapeIdA, contact.shapeIdB, contact.childIndex);
-	b3RemoveKey(world.broadPhase.pairSet, pairKey);
+	b3RemovePair(world.broadPhase.pairSet, pairKey);
 
 	b3FreeManifolds(world, contact.manifolds, contact.manifoldCount);
 	contact.manifolds = b3_emptyManifolds;

@@ -43,17 +43,8 @@ import {
 	b3NeedsRebuild,
 	b3TreeView_Query,
 } from "./dynamic_tree";
-import {
-	B3_CHILD_MASK,
-	B3_SHAPE_MASK,
-	b3ContainsHashedKey,
-	b3ContainsKey,
-	b3CreateSet,
-	b3DestroySet,
-	b3HashSet,
-	b3KeyHash,
-	b3ShapePairKey,
-} from "./table";
+import { b3ContainsPair, b3ContainsShapePair, b3PairSet } from "./pair_set";
+import { B3_CHILD_MASK, B3_SHAPE_MASK, b3ShapePairKey } from "./table";
 import {
 	B3_DEFAULT_MASK_BITS,
 	b3BodyType,
@@ -102,7 +93,7 @@ export class b3BroadPhase {
 
 	// Tracks shape pairs that have a b3Contact
 	// todo pairSet can grow quite large on the first time step and remain large
-	pairSet: b3HashSet = new b3HashSet();
+	pairSet: b3PairSet = new b3PairSet(0);
 
 	// C's per step stack buffers, kept and grown across steps
 	siblingBuffer: StaticArray<i32> = b3_emptySiblings;
@@ -131,7 +122,7 @@ export class b3BroadPhase {
 // functions from broad_phase.c follow
 
 export function b3CreateBroadPhase(bp: b3BroadPhase, capacity: b3Capacity): void {
-	bp.pairSet = b3CreateSet(b3MaxInt(32, 2 * capacity.contactCount));
+	bp.pairSet = new b3PairSet(b3MaxInt(32, 2 * capacity.contactCount));
 
 	let staticCapacity = b3MaxInt(16, capacity.staticShapeCount);
 	bp.trees[b3_staticBody] = b3DynamicTree_Create(staticCapacity);
@@ -150,14 +141,12 @@ export function b3DestroyBroadPhase(bp: b3BroadPhase): void {
 		b3DynamicTree_Destroy(bp.trees[i]);
 	}
 
-	b3DestroySet(bp.pairSet);
-
 	// memset
 	for (let i = 0; i < b3_bodyTypeCount; ++i) {
 		bp.trees[i] = new b3DynamicTree();
 	}
 	bp.movedSiblings = b3_emptySiblings;
-	bp.pairSet = new b3HashSet();
+	bp.pairSet = new b3PairSet(0);
 }
 
 export function b3BroadPhase_CreateProxy(
@@ -230,8 +219,6 @@ class b3PairContext {
 	checkCompounds: bool = false;
 
 	plain: StaticArray<b3CandidatePair> = new StaticArray<b3CandidatePair>(B3_CANDIDATE_BATCH);
-	keys: StaticArray<u64> = new StaticArray<u64>(B3_CANDIDATE_BATCH);
-	hashes: StaticArray<u32> = new StaticArray<u32>(B3_CANDIDATE_BATCH);
 	candidates: StaticArray<b3CandidatePair> = new StaticArray<b3CandidatePair>(B3_CANDIDATE_BATCH);
 	proxyStack: StaticArray<usize> = new StaticArray<usize>(B3_TREE_STACK_SIZE);
 	pairStack: StaticArray<b3AddressPair> = new StaticArray<b3AddressPair>(B3_TREE_STACK_SIZE);
@@ -328,7 +315,7 @@ function b3ShouldCreatePair(world: b3World, shapeIdA: i32, shapeIdB: i32): bool 
 // callback captures nothing
 class b3CompoundPairContext {
 	pairContext: b3PairContext? = null;
-	pairSet: b3HashSet? = null;
+	pairSet: b3PairSet? = null;
 	compoundShapeId: i32 = 0;
 	otherShapeId: i32 = 0;
 
@@ -337,7 +324,7 @@ class b3CompoundPairContext {
 		let childIndex = <i32>userData;
 
 		let key = b3ShapePairKey(this.compoundShapeId, this.otherShapeId, childIndex);
-		if (b3ContainsKey(this.pairSet!, key) == false) {
+		if (b3ContainsPair(this.pairSet!, key) == false) {
 			b3AddParallelKey(this.pairContext!, key);
 		}
 
@@ -364,7 +351,7 @@ function b3CompoundChildCallback(_proxyId: i32, userData: u64, compoundContext: 
 	let childIndex = <i32>userData;
 
 	let key = b3ShapePairKey(compoundContext.compoundShapeId, compoundContext.otherShapeId, childIndex);
-	if (b3ContainsKey(compoundContext.pairSet!, key) == false) {
+	if (b3ContainsPair(compoundContext.pairSet!, key) == false) {
 		compoundContext.pairContext!.pairKeys.push(key);
 	}
 
@@ -462,20 +449,12 @@ function b3FlushCandidatePairs(context: b3PairContext): void {
 		plainCount = count1;
 	}
 
-	let keys = context.keys;
-	let hashes = context.hashes;
-	for (let i = 0; i < plainCount; ++i) {
-		keys[i] = b3ShapePairKey(plain[i].shapeIdA, plain[i].shapeIdB, 0);
-		hashes[i] = b3KeyHash(keys[i]);
-	}
-
 	// Cull existing pairs.
 	let candidates = context.candidates;
 	let count2 = 0;
 	for (let i = 0; i < plainCount; ++i) {
-		if (b3ContainsHashedKey(bp.pairSet, keys[i], hashes[i]) == false) {
+		if (!context.checkCompounds || b3ContainsShapePair(bp.pairSet, plain[i].shapeIdA, plain[i].shapeIdB) == false) {
 			candidates[count2] = plain[i];
-			keys[count2] = keys[i];
 			count2 += 1;
 		}
 	}
@@ -484,10 +463,11 @@ function b3FlushCandidatePairs(context: b3PairContext): void {
 	for (let i = 0; i < count2; ++i) {
 		if (b3ShouldCreatePair(world, candidates[i].shapeIdA, candidates[i].shapeIdB)) {
 			// The pair passed the gauntlet. A new contact will be created.
+			let key = b3ShapePairKey(candidates[i].shapeIdA, candidates[i].shapeIdB, 0);
 			if (Parallel.inPart()) {
-				b3AddParallelKey(context, keys[i]);
+				b3AddParallelKey(context, key);
 			} else {
-				context.pairKeys.push(keys[i]);
+				context.pairKeys.push(key);
 			}
 		}
 	}
@@ -495,9 +475,17 @@ function b3FlushCandidatePairs(context: b3PairContext): void {
 
 @inline function b3AddCandidatePair(shapeIdA: i32, shapeIdB: i32, context: b3PairContext): void {
 	// Follow shape index order.
+	let lesser = b3MinInt(shapeIdA, shapeIdB);
+	let greater = b3MaxInt(shapeIdA, shapeIdB);
+
+	// Most pairs exist. Where compounds are possible every candidate rides in the batch, whose bounds order the filter calls.
+	if (!context.checkCompounds && b3ContainsShapePair(context.world.broadPhase.pairSet, lesser, greater)) {
+		return;
+	}
+
 	ref candidate = context.batch[context.batchCount];
-	candidate.shapeIdA = b3MinInt(shapeIdA, shapeIdB);
-	candidate.shapeIdB = b3MaxInt(shapeIdA, shapeIdB);
+	candidate.shapeIdA = lesser;
+	candidate.shapeIdB = greater;
 	context.batchCount += 1;
 	if (context.batchCount == B3_CANDIDATE_BATCH) {
 		b3FlushCandidatePairs(context);

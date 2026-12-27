@@ -50,6 +50,41 @@ static uint64_t makeKey( void )
 	return b3ShapePairKey( s1, s2, c );
 }
 
+// What lib/pair_set.as has to agree with
+static void emitPairSet( void )
+{
+	b3HashSet set = b3CreateSet( 16 );
+	for ( int k = 0; k < 6000; ++k )
+	{
+		int s1 = vrandint( 0, 60 );
+		int s2 = vrandint( 0, 60 );
+		int c = vrand32() % 8 == 0 ? vrandint( 0, 3 ) : 0;
+		uint32_t roll = vrand32() % 4;
+		bool removing = k < 3000 ? roll == 0 : roll != 0;
+		if ( s1 == s2 )
+		{
+			continue;
+		}
+		uint64_t key = b3ShapePairKey( s1, s2, c );
+		bool found = b3ContainsKey( &set, key );
+		if ( removing )
+		{
+			b3RemoveKey( &set, key );
+		}
+		else if ( !found )
+		{
+			b3AddKey( &set, key );
+		}
+		vtag( "pairset" );
+		vu64( key );
+		vbool( found );
+		vbool( b3ContainsKey( &set, key ) );
+		vu32( set.count );
+		vend();
+	}
+	b3DestroySet( &set );
+}
+
 int main( void )
 {
 	vseed( 4 );
@@ -73,6 +108,8 @@ int main( void )
 		vu64( b3ShapePairKey( pairs[i][0], pairs[i][1], pairs[i][2] ) );
 		vend();
 	}
+
+	emitPairSet();
 
 	for ( int round = 0; round < 6; ++round )
 	{
