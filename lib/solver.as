@@ -64,7 +64,7 @@ import {
 } from "./math_functions";
 import { b3IntegrateRotation, b3ModifiedCross } from "./math_internal";
 import { b3StoreRow } from "./simd";
-import { b3IntegratePositions4, b3IntegrateVelocities4 } from "./integrate_wide";
+import { b3FinalizeMotion4, b3IntegratePositions4, b3IntegrateVelocities4 } from "./integrate_wide";
 import { b3FarthestPointOnAABB } from "./aabb";
 import {
 	B3_GRAPH_COLOR_COUNT,
@@ -1373,6 +1373,54 @@ export function b3FinishParallelFinalize(world: b3World, stepContext: b3StepCont
 	}
 }
 
+// The part of finalize that only touches the body: its new pose and world inertia. The sleep velocity, the largest
+// position change and the largest velocity wait in deltaRotation, which finalize resets. Returns the end of the
+// bodies done.
+function b3FinalizeMotion(state: usize, sim: usize, simIndex: i32, endIndex: i32, invTimeStep: f32, ahead: bool): i32 {
+	if (ASC_FEATURE_SIMD) {
+		if (ahead && simIndex + 4 <= endIndex) {
+			b3FinalizeMotion4<v128>(state, sim, invTimeStep);
+			return simIndex + 4;
+		}
+	}
+
+	let v = load<b3Vec3>(state + FS_V);
+	let w = load<b3Vec3>(state + FS_W);
+	let deltaPosition = load<b3Vec3>(state + FS_DP);
+	let deltaRotation = load<b3Quat>(state + FS_DQ);
+	let q = load<b3Quat>(sim + FSIM_Q);
+	let localOmega = b3InvRotateVector(q, w);
+	let localDeltaRotation = b3InvRotateVector(q, deltaRotation.v);
+
+	// The rows below write whole 16 byte runs; each lane past the field it means rewrites the next field's value
+	let center = b3OffsetPos(load<b3Vec3>(sim + FSIM_CENTER), deltaPosition);
+	b3StoreRow(sim + FSIM_CENTER, center.x, center.y, center.z, reinterpret<f32>(load<u32>(sim + FSIM_FLAGS)));
+	q = b3NormalizeQuat(b3MulQuat(deltaRotation, q));
+	b3StoreRow(sim + FSIM_Q, q.v.x, q.v.y, q.v.z, q.s);
+
+	// Use the velocity of the farthest point on the body to account for rotation.
+	let maxExtent = load<b3Vec3>(sim + FSIM_MAXEXTENT);
+	let velocityArc = b3ModifiedCross(b3Abs(localOmega), maxExtent);
+	let maxVelocity = b3Length(v) + b3Length(velocityArc);
+
+	// Sleep needs to observe position correction as well as true velocity.
+	// q = [sin(theta/2) * v, cos(theta/2)]
+	// for small angles abs(theta) ~= 2 * length(sin(theta/2) * v)
+	let rotationArc = b3ModifiedCross(b3Abs(localDeltaRotation), maxExtent);
+	let maxDeltaPosition: f32 = b3Length(deltaPosition) + 2.0 * b3Length(rotationArc);
+
+	// Position correction is not as important for sleep as true velocity.
+	let positionSleepFactor: f32 = 0.5;
+	let sleepVelocity = b3MaxFloat(maxVelocity, positionSleepFactor * invTimeStep * maxDeltaPosition);
+
+	b3StoreRow(state + FS_DQ, sleepVelocity, maxDeltaPosition, maxVelocity, 1.0);
+
+	let p = b3OffsetPos(center, b3Neg(b3RotateVector(q, load<b3Vec3>(sim + FSIM_LOCALCENTER))));
+	b3StoreRow(sim + FSIM_P, p.x, p.y, p.z, q.v.x);
+	b3UpdateWorldInertia(sim);
+	return simIndex + 1;
+}
+
 export function b3FinalizeBodiesTask(startIndex: i32, endIndex: i32, workerIndex: i32, stepContext: b3StepContext): void {
 	let world = stepContext.world;
 	let bodies = b3ArrayData(world.bodies);
@@ -1384,7 +1432,6 @@ export function b3FinalizeBodiesTask(startIndex: i32, endIndex: i32, workerIndex
 	let enableSleep = world.enableSleep;
 	let enableContinuous = world.enableContinuous;
 	let timeStep = stepContext.dt;
-	let invTimeStep = stepContext.inv_dt;
 	let worldId = world.worldId;
 
 	// The body move event array has should already have the correct size
@@ -1396,17 +1443,20 @@ export function b3FinalizeBodiesTask(startIndex: i32, endIndex: i32, workerIndex
 	let speculativeScalar = B3_SPECULATIVE_DISTANCE();
 	let parallelContinuous = stepContext.parallelContinuous;
 
+	// A callback inside a sweep may read any body, so those worlds finish one body at a time as C does
+	let ahead = world.customFilterFcn == null && world.preSolveFcn == null;
+	let motionEnd = startIndex;
+
 	for (let simIndex = startIndex; simIndex < endIndex; ++simIndex) {
 		let state = states + <usize>simIndex * sizeof<b3BodyState>();
 		let sim = sims + <usize>simIndex * sizeof<b3BodySim>();
 
+		if (simIndex == motionEnd) {
+			motionEnd = b3FinalizeMotion(state, sim, simIndex, endIndex, stepContext.inv_dt, ahead);
+		}
+
 		let v = load<b3Vec3>(state + FS_V);
 		let w = load<b3Vec3>(state + FS_W);
-		let deltaPosition = load<b3Vec3>(state + FS_DP);
-		let deltaRotation = load<b3Quat>(state + FS_DQ);
-		let q = load<b3Quat>(sim + FSIM_Q);
-		let localOmega = b3InvRotateVector(q, w);
-		let localDeltaRotation = b3InvRotateVector(q, deltaRotation.v);
 		let bodyId = load<i32>(sim + FSIM_BODYID);
 
 		if (b3IsValidVec3(v) == false || b3IsValidVec3(w) == false) {
@@ -1420,26 +1470,9 @@ export function b3FinalizeBodiesTask(startIndex: i32, endIndex: i32, workerIndex
 		B3_ASSERT(b3IsValidVec3(v));
 		B3_ASSERT(b3IsValidVec3(w));
 
-		// The rows below write whole 16 byte runs; each lane past the field it means rewrites the next field's value
-		let center = b3OffsetPos(load<b3Vec3>(sim + FSIM_CENTER), deltaPosition);
-		b3StoreRow(sim + FSIM_CENTER, center.x, center.y, center.z, reinterpret<f32>(load<u32>(sim + FSIM_FLAGS)));
-		q = b3NormalizeQuat(b3MulQuat(deltaRotation, q));
-		b3StoreRow(sim + FSIM_Q, q.v.x, q.v.y, q.v.z, q.s);
-
-		// Use the velocity of the farthest point on the body to account for rotation.
-		let maxExtent = load<b3Vec3>(sim + FSIM_MAXEXTENT);
-		let velocityArc = b3ModifiedCross(b3Abs(localOmega), maxExtent);
-		let maxVelocity = b3Length(v) + b3Length(velocityArc);
-
-		// Sleep needs to observe position correction as well as true velocity.
-		// q = [sin(theta/2) * v, cos(theta/2)]
-		// for small angles abs(theta) ~= 2 * length(sin(theta/2) * v)
-		let rotationArc = b3ModifiedCross(b3Abs(localDeltaRotation), maxExtent);
-		let maxDeltaPosition: f32 = b3Length(deltaPosition) + 2.0 * b3Length(rotationArc);
-
-		// Position correction is not as important for sleep as true velocity.
-		let positionSleepFactor: f32 = 0.5;
-		let sleepVelocity = b3MaxFloat(maxVelocity, positionSleepFactor * invTimeStep * maxDeltaPosition);
+		let sleepVelocity = load<f32>(state + FS_DQ);
+		let maxDeltaPosition = load<f32>(state + FS_DQ + 4);
+		let maxVelocity = load<f32>(state + FS_DQ + 8);
 
 		// Clear the transient flags (fast, speed capped, had TOI). These flags are conditionally set
 		// as part of the code below.
@@ -1450,8 +1483,9 @@ export function b3FinalizeBodiesTask(startIndex: i32, endIndex: i32, workerIndex
 		b3StoreRow(state + FS_DQ, 0.0, 0.0, 0.0, 1.0);
 
 		let localCenter = load<b3Vec3>(sim + FSIM_LOCALCENTER);
-		let p = b3OffsetPos(center, b3Neg(b3RotateVector(q, localCenter)));
-		b3StoreRow(sim + FSIM_P, p.x, p.y, p.z, q.v.x);
+		let center = load<b3Vec3>(sim + FSIM_CENTER);
+		let q = load<b3Quat>(sim + FSIM_Q);
+		let p = load<b3Vec3>(sim + FSIM_P);
 
 		// cache miss here, however I need the shape list below
 		let body = bodies + <usize>bodyId * sizeof<b3Body>();
@@ -1502,6 +1536,7 @@ export function b3FinalizeBodiesTask(startIndex: i32, endIndex: i32, workerIndex
 				} else if (Parallel.inPart()) {
 					if (parallelContinuous) {
 						b3SolveContinuous(world, simIndex, taskContext, timeStep, workerIndex);
+						b3UpdateWorldInertia(sim);
 					} else {
 						// The main lane sweeps it after the parts, then updates its inertia, b3FinishParallelFinalize
 						taskContext.deferredBodies[taskContext.deferredBodyCount] = simIndex;
@@ -1509,6 +1544,7 @@ export function b3FinalizeBodiesTask(startIndex: i32, endIndex: i32, workerIndex
 					}
 				} else {
 					b3SolveContinuous(world, simIndex, taskContext, timeStep, workerIndex);
+					b3UpdateWorldInertia(sim);
 				}
 			} else {
 				// Body is safe to advance
@@ -1523,9 +1559,6 @@ export function b3FinalizeBodiesTask(startIndex: i32, endIndex: i32, workerIndex
 			b3StoreRow(sim + FSIM_ROTATION0, q.v.x, q.v.y, q.v.z, q.s);
 			store<f32>(body + FB_SLEEPTIME, load<f32>(body + FB_SLEEPTIME) + timeStep);
 		}
-
-		// Update world space inverse inertia tensor. The sweep may have moved the body.
-		b3UpdateWorldInertia(sim);
 
 		// Any single body in an island can keep it awake
 		let sleepTime = load<f32>(body + FB_SLEEPTIME);

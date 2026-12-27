@@ -18,6 +18,9 @@ const FSIM_CENTER = offsetof<b3BodySim>("center");
 const FSIM_FORCE = offsetof<b3BodySim>("force");
 const FSIM_TORQUE = offsetof<b3BodySim>("torque");
 const FSIM_INERTIA = offsetof<b3BodySim>("inertia");
+const FSIM_MAXEXTENT = offsetof<b3BodySim>("maxExtent");
+const FSIM_LOCALCENTER = offsetof<b3BodySim>("localCenter");
+const FSIM_INVINERTIALOCAL = offsetof<b3BodySim>("invInertiaLocal");
 const FSIM_INVINERTIAWORLD = offsetof<b3BodySim>("invInertiaWorld");
 
 const STATE = sizeof<b3BodyState>();
@@ -250,4 +253,109 @@ export function b3IntegratePositions4<T>(state: usize, h: f32, maxLinearSquared:
 		v128.bitselect(mul(scale, s), one, valid)
 	);
 	return true;
+}
+
+@inline function modifiedCross<T>(a: Vec3V<T>, b: Vec3V<T>): Vec3V<T> {
+	return Vec3V<T>(
+		add(mul(a.y, b.z), mul(a.z, b.y)),
+		add(mul(a.z, b.x), mul(a.x, b.z)),
+		add(mul(a.x, b.y), mul(a.y, b.x))
+	);
+}
+
+@inline function length<T>(a: Vec3V<T>): T {
+	return f32x4.sqrt(dot(a, a));
+}
+
+@inline function abs<T>(a: Vec3V<T>): Vec3V<T> {
+	return Vec3V<T>(f32x4.abs(a.x), f32x4.abs(a.y), f32x4.abs(a.z));
+}
+
+// The columns times (x, y, z)
+@inline function rotate<T>(cX: Vec3V<T>, cY: Vec3V<T>, cZ: Vec3V<T>, x: T, y: T, z: T): Vec3V<T> {
+	return Vec3V<T>(dot3(cX.x, x, cY.x, y, cZ.x, z), dot3(cX.y, x, cY.y, y, cZ.y, z), dot3(cX.z, x, cY.z, y, cZ.z, z));
+}
+
+// b3FinalizeMotion of lib/solver.as for four bodies
+export function b3FinalizeMotion4<T>(state: usize, sim: usize, invTimeStep: f32): void {
+	let v = gather<T>(state, STATE);
+	let w = gather<T>(state + FS_W, STATE);
+	let dp = gather<T>(state + FS_DP, STATE);
+	let dq = gather<T>(state + FS_DQ, STATE);
+	let q0 = gather<T>(sim + FSIM_Q, SIM);
+	let center = gather<T>(sim + FSIM_CENTER, SIM);
+	let extent = gather<T>(sim + FSIM_MAXEXTENT, SIM);
+	let local = gather<T>(sim + FSIM_LOCALCENTER, SIM);
+
+	let one = f32x4.splat(1.0);
+	let two = f32x4.splat(2.0);
+
+	let q0V = Vec3V<T>(q0.c0, q0.c1, q0.c2);
+	let dqV = Vec3V<T>(dq.c0, dq.c1, dq.c2);
+	let omega = Vec3V<T>(w.c0, w.c1, w.c2);
+	let maxExtent = Vec3V<T>(extent.c0, extent.c1, extent.c2);
+	let localOmega = mulAdd(omega, two, cross(q0V, mulSub(cross(q0V, omega), q0.c3, omega)));
+	let localDelta = mulAdd(dqV, two, cross(q0V, mulSub(cross(q0V, dqV), q0.c3, dqV)));
+
+	let maxVelocity = add(length(Vec3V<T>(v.c0, v.c1, v.c2)), length(modifiedCross(abs(localOmega), maxExtent)));
+	let maxDeltaPosition = add(
+		length(Vec3V<T>(dp.c0, dp.c1, dp.c2)),
+		mul(two, length(modifiedCross(abs(localDelta), maxExtent)))
+	);
+	let positionVelocity = mul(f32x4.splat(0.5 * invTimeStep), maxDeltaPosition);
+	let sleepVelocity = v128.bitselect(maxVelocity, positionVelocity, f32x4.gt(maxVelocity, positionVelocity));
+	scatter(state + FS_DQ, STATE, sleepVelocity, maxDeltaPosition, maxVelocity, one);
+
+	let cX = add(center.c0, dp.c0);
+	let cY = add(center.c1, dp.c1);
+	let cZ = add(center.c2, dp.c2);
+	scatter(sim + FSIM_CENTER, SIM, cX, cY, cZ, center.c3);
+
+	let qv = mulAdd(mulAdd(cross(dqV, q0V), dq.c3, q0V), q0.c3, dqV);
+	let qs = sub(mul(dq.c3, q0.c3), dot(dqV, q0V));
+	let lengthSq = add(dot(qv, qv), mul(qs, qs));
+	let valid = f32x4.gt(lengthSq, f32x4.splat(1000.0 * FLT_MIN));
+	let scale = f32x4.div(one, f32x4.sqrt(lengthSq));
+	let x = v128.and(mul(scale, qv.x), valid);
+	let y = v128.and(mul(scale, qv.y), valid);
+	let z = v128.and(mul(scale, qv.z), valid);
+	let s = v128.bitselect(mul(scale, qs), one, valid);
+
+	let q = Vec3V<T>(x, y, z);
+	let localCenter = Vec3V<T>(local.c0, local.c1, local.c2);
+	let r = mulAdd(localCenter, two, cross(q, mulAdd(cross(q, localCenter), s, localCenter)));
+	// p with q.v.x after it, then q
+	scatter(sim, SIM, sub(cX, r.x), sub(cY, r.y), sub(cZ, r.z), x);
+	scatter(sim + FSIM_Q, SIM, x, y, z, s);
+
+	// b3MakeMatrixFromQuat
+	let xx = mul(x, x);
+	let yy = mul(y, y);
+	let zz = mul(z, z);
+	let xy = mul(x, y);
+	let xz = mul(x, z);
+	let xw = mul(x, s);
+	let yz = mul(y, z);
+	let yw = mul(y, s);
+	let zw = mul(z, s);
+	let mX = Vec3V<T>(sub(one, mul(two, add(yy, zz))), mul(two, add(xy, zw)), mul(two, sub(xz, yw)));
+	let mY = Vec3V<T>(mul(two, sub(xy, zw)), sub(one, mul(two, add(xx, zz))), mul(two, add(yz, xw)));
+	let mZ = Vec3V<T>(mul(two, add(xz, yw)), mul(two, sub(yz, xw)), sub(one, mul(two, add(xx, yy))));
+
+	let i0 = gather<T>(sim + FSIM_INVINERTIALOCAL, SIM);
+	let i4 = gather<T>(sim + FSIM_INVINERTIALOCAL + 16, SIM);
+	let i5 = gather<T>(sim + FSIM_INVINERTIALOCAL + 20, SIM);
+	let aX = rotate(mX, mY, mZ, i0.c0, i0.c1, i0.c2);
+	let aY = rotate(mX, mY, mZ, i0.c3, i4.c0, i4.c1);
+	let aZ = rotate(mX, mY, mZ, i4.c2, i4.c3, i5.c3);
+	let wX = rotate(aX, aY, aZ, mX.x, mY.x, mZ.x);
+	let wY = rotate(aX, aY, aZ, mX.y, mY.y, mZ.y);
+	let wZ = rotate(aX, aY, aZ, mX.z, mY.z, mZ.z);
+	scatter(sim + FSIM_INVINERTIAWORLD, SIM, wX.x, wX.y, wX.z, wY.x);
+	scatter(sim + FSIM_INVINERTIAWORLD + 16, SIM, wY.y, wY.z, wZ.x, wZ.y);
+	let last = sim + FSIM_INVINERTIAWORLD + 32;
+	v128.store_lane<f32>(last, wZ.z, 0);
+	v128.store_lane<f32>(last + SIM, wZ.z, 1);
+	v128.store_lane<f32>(last + 2 * SIM, wZ.z, 2);
+	v128.store_lane<f32>(last + 3 * SIM, wZ.z, 3);
 }
