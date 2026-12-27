@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 // AnimaScript port of src/triangle_manifold.c
 
-import { b3ClipPolygonToSides, b3SetSidePlane } from "./hull_sides";
+import { b3ClipPolygonToSides, b3SetSidePlane, b3SetTriangleSides } from "./hull_sides";
 import { b3HullSideGroup } from "./collision";
+import { b3AddL, b3MulL, b3SetL, b3SplatL } from "./simd";
 import { B3_ASSERT, B3_ASSERT_ENABLED, B3_NULL_INDEX, FLT_EPSILON, FLT_MAX, FLT_MIN, b3AtomicInt } from "./core";
 import { B3_LINEAR_SLOP, B3_MAX_HULL_VERTICES, B3_MAX_WORKERS, B3_SPECULATIVE_DISTANCE } from "./constants";
 import {
@@ -113,6 +114,9 @@ class b3TriangleScratch {
 	pointsB: StaticArray<b3Vec3> = new StaticArray<b3Vec3>(B3_MAX_HULL_VERTICES);
 
 	constructor() {
+		for (let i = 0; i < 3; ++i) {
+			b3SetSidePlane(this.triangleSides, i, b3Plane(), i);
+		}
 		this.distanceInput.proxyA.points = this.trianglePoints;
 		this.distanceInput.proxyB.points = this.pointsB;
 	}
@@ -670,6 +674,14 @@ function b3QueryHullFace(triangle: b3TriangleData, hull: b3HullData): b3Separati
 
 const FLT_INF: f32 = reinterpret<f32>(0x7f800000);
 
+// The dot product of a with b, c and d
+@inline function b3DotLanesL<T>(a: b3Vec3, b: b3Vec3, c: b3Vec3, d: b3Vec3): T {
+	let x = b3MulL(b3SplatL<T>(a.x), b3SetL<T>(b.x, c.x, d.x, 0.0));
+	let y = b3MulL(b3SplatL<T>(a.y), b3SetL<T>(b.y, c.y, d.y, 0.0));
+	let z = b3MulL(b3SplatL<T>(a.z), b3SetL<T>(b.z, c.z, d.z, 0.0));
+	return b3AddL(b3AddL(x, y), z);
+}
+
 // A: hull, B: triangle
 function b3QueryTriangleAndHullEdges(triangle: b3TriangleData, hull: b3HullData): b3SeparatingAxis {
 	let result: b3SeparatingAxis;
@@ -708,12 +720,23 @@ function b3QueryTriangleAndHullEdges(triangle: b3TriangleData, hull: b3HullData)
 		let hullNormal1 = hullPlanes[edge.face].normal;
 		let hullNormal2 = hullPlanes[twin.face].normal;
 
+		let bcd = b3Dot(triNormal, hullEdge);
+
+		if (ASC_FEATURE_SIMD) {
+			let cab = b3DotLanesL<v128>(hullNormal1, triangleEdges[0], triangleEdges[1], triangleEdges[2]);
+			let dab = b3DotLanesL<v128>(hullNormal2, triangleEdges[0], triangleEdges[1], triangleEdges[2]);
+			let zero = f32x4.splat(0.0);
+			let skip = v128.or(f32x4.ge(f32x4.mul(cab, dab), zero), f32x4.le(f32x4.mul(cab, f32x4.splat(bcd)), zero));
+			if ((i32x4.bitmask(skip) & 7) == 7) {
+				continue;
+			}
+		}
+
 		for (let j = 0; j < 3; ++j) {
 			let triEdge = triangleEdges[j];
 
 			let cab = b3Dot(hullNormal1, triEdge);
 			let dab = b3Dot(hullNormal2, triEdge);
-			let bcd = b3Dot(triNormal, hullEdge);
 			if (cab * dab >= 0.0 || cab * bcd <= 0.0) {
 				continue;
 			}
@@ -789,6 +812,10 @@ function b3CollideHullFace(
 	let sideStart = hull.sideStarts[query.indexB];
 	let sideEnd = hull.sideStarts[query.indexB + 1];
 	pointCount = b3ClipPolygonToSides(input, buffer2, pointCount, hull.sideGroups, sideStart, sideEnd, refPlane, 3);
+	if (pointCount < 0) {
+		input = buffer2;
+		pointCount = -pointCount;
+	}
 	if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= B3_MAX_CLIP_POINTS);
 
 	if (pointCount < 3) {
@@ -898,11 +925,12 @@ function b3CollideTriangleFace(
 	triangleEdges[2] = triangle.e3;
 
 	let sides = scratch.triangleSides;
-	for (let i = 0; i < 3; ++i) {
-		let sideNormal = b3Normalize(b3Cross(triangleEdges[i], refPlane.normal));
-		b3SetSidePlane(sides, i, b3MakePlaneFromNormalAndPoint(sideNormal, trianglePoints[i]), i);
-	}
+	b3SetTriangleSides(sides, trianglePoints, triangleEdges, refPlane.normal);
 	pointCount = b3ClipPolygonToSides(input, buffer2, pointCount, sides, 0, 1, refPlane, 1);
+	if (pointCount < 0) {
+		input = buffer2;
+		pointCount = -pointCount;
+	}
 	if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= 2 * B3_MAX_CLIP_POINTS);
 
 	if (pointCount == 0) {

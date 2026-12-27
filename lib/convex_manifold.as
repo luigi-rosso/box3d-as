@@ -1198,6 +1198,10 @@ function b3BuildFaceAContact(
 	let sideStart = hullA.sideStarts[refFace];
 	let sideEnd = hullA.sideStarts[refFace + 1];
 	pointCount = b3ClipPolygonToSides(input, scratch.clipBuffer2, pointCount, hullA.sideGroups, sideStart, sideEnd, refPlane, 3);
+	if (pointCount < 0) {
+		input = scratch.clipBuffer2;
+		pointCount = -pointCount;
+	}
 	if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= B3_MAX_CLIP_POINTS);
 
 	if (pointCount < 3) {

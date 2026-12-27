@@ -7,6 +7,8 @@ import { b3Cross, b3Normalize, b3Plane, b3Sub, b3Vec3 } from "./math_functions";
 import { b3MakePlaneFromNormalAndPoint } from "./math_internal";
 import { b3HullData, b3HullSideGroup } from "./collision";
 import { b3ClipPolygon, b3ClipVertex } from "./manifold";
+import { FLT_MIN } from "./core";
+import { b3SetL } from "./simd";
 
 export function b3SetSidePlane(groups: StaticArray<b3HullSideGroup>, side: i32, plane: b3Plane, edge: i32): void {
 	ref group = groups[side / 4];
@@ -92,7 +94,8 @@ export function b3FindCuttingSides(polygon: StaticArray<b3ClipVertex>, count: i3
 	return mask;
 }
 
-/// Clips polygon in place by the sides of groups start up to end. Stops once fewer than minCount vertices are left.
+/// Clips polygon by the sides of groups start up to end. Returns 0 once fewer than minCount vertices are left, and a
+/// negative count when the result is in spare.
 @unchecked
 export function b3ClipPolygonToSides(
 	polygon: StaticArray<b3ClipVertex>,
@@ -112,17 +115,60 @@ export function b3ClipPolygonToSides(
 			let side = ctz(sides);
 			count = b3ClipPolygon(output, input, count, b3GetSidePlane(groups, 4 * i + side), groups[i].edges[side], refPlane);
 			if (count < minCount) {
-				return count;
+				return 0;
 			}
 			let swap = output;
 			output = input;
 			input = swap;
-			sides = b3FindCuttingSides(input, count, groups, i) & (-2 << side);
+			let later = groups[i].mask & (-2 << side);
+			sides = later != 0 ? b3FindCuttingSides(input, count, groups, i) & later : 0;
 		}
 	}
+	return input == polygon ? count : -count;
+}
 
-	if (input != polygon) {
-		memory.copy(changetype<usize>(polygon), changetype<usize>(input), <usize>count * sizeof<b3ClipVertex>());
+/// Sets groups[0] to the side planes of a triangle with the given edges
+@unchecked
+export function b3SetTriangleSides(
+	groups: StaticArray<b3HullSideGroup>,
+	points: FixedArray<b3Vec3, 3>,
+	edges: FixedArray<b3Vec3, 3>,
+	normal: b3Vec3,
+): void {
+	if (ASC_FEATURE_SIMD) {
+		let ex = b3SetL<v128>(edges[0].x, edges[1].x, edges[2].x, 0.0);
+		let ey = b3SetL<v128>(edges[0].y, edges[1].y, edges[2].y, 0.0);
+		let ez = b3SetL<v128>(edges[0].z, edges[1].z, edges[2].z, 0.0);
+		let nx = f32x4.splat(normal.x);
+		let ny = f32x4.splat(normal.y);
+		let nz = f32x4.splat(normal.z);
+		let x = f32x4.sub(f32x4.mul(ey, nz), f32x4.mul(ez, ny));
+		let y = f32x4.sub(f32x4.mul(ez, nx), f32x4.mul(ex, nz));
+		let z = f32x4.sub(f32x4.mul(ex, ny), f32x4.mul(ey, nx));
+
+		// b3Normalize
+		let lengthSquared = f32x4.add(f32x4.add(f32x4.mul(x, x), f32x4.mul(y, y)), f32x4.mul(z, z));
+		let valid = f32x4.gt(lengthSquared, f32x4.splat(1000.0 * FLT_MIN));
+		let s = f32x4.div(f32x4.splat(1.0), f32x4.sqrt(lengthSquared));
+		x = v128.and(f32x4.mul(s, x), valid);
+		y = v128.and(f32x4.mul(s, y), valid);
+		z = v128.and(f32x4.mul(s, z), valid);
+
+		let px = b3SetL<v128>(points[0].x, points[1].x, points[2].x, 0.0);
+		let py = b3SetL<v128>(points[0].y, points[1].y, points[2].y, 0.0);
+		let pz = b3SetL<v128>(points[0].z, points[1].z, points[2].z, 0.0);
+		let offset = f32x4.add(f32x4.add(f32x4.mul(x, px), f32x4.mul(y, py)), f32x4.mul(z, pz));
+
+		let group = changetype<usize>(groups);
+		v128.store(group + offsetof<b3HullSideGroup>("normalX"), x);
+		v128.store(group + offsetof<b3HullSideGroup>("normalY"), y);
+		v128.store(group + offsetof<b3HullSideGroup>("normalZ"), z);
+		v128.store(group + offsetof<b3HullSideGroup>("offset"), offset);
+		return;
 	}
-	return count;
+
+	for (let i = 0; i < 3; ++i) {
+		let sideNormal = b3Normalize(b3Cross(edges[i], normal));
+		b3SetSidePlane(groups, i, b3MakePlaneFromNormalAndPoint(sideNormal, points[i]), i);
+	}
 }
