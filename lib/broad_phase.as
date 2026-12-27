@@ -514,7 +514,7 @@ function b3FlushCandidatePairs(context: b3PairContext): void {
 function b3CollideProxyAndSubtree(proxy: b3TreeNode, nodes: StaticArray<b3TreeNode>, pair: i32, context: b3PairContext): void {
 	let proxyMark = proxy.flagIndex & B3_MOVED_NODE;
 	let boxv = b3LoadAABBV(proxy.aabb);
-	let shapeId = proxy.shapeIndex;
+	let shapeId = proxy.heightOrShapeIndex;
 
 	let stack = context.proxyStack;
 	let stackCount = 0;
@@ -533,7 +533,7 @@ function b3CollideProxyAndSubtree(proxy: b3TreeNode, nodes: StaticArray<b3TreeNo
 			}
 
 			if (b3IsLeaf(node)) {
-				b3AddCandidatePair(shapeId, node.shapeIndex, context);
+				b3AddCandidatePair(shapeId, node.heightOrShapeIndex, context);
 			} else {
 				if (stackCount < B3_TREE_STACK_SIZE) {
 					stack[stackCount++] = b3GetLeftChild(node);
@@ -563,7 +563,7 @@ function b3CollideProxyAndSubtree(proxy: b3TreeNode, nodes: StaticArray<b3TreeNo
 	let leafA = b3IsLeaf(nodeA);
 	let leafB = b3IsLeaf(nodeB);
 	if (leafA && leafB) {
-		b3AddCandidatePair(nodeA.shapeIndex, nodeB.shapeIndex, context);
+		b3AddCandidatePair(nodeA.heightOrShapeIndex, nodeB.heightOrShapeIndex, context);
 	} else if (leafA) {
 		b3CollideProxyAndSubtree(nodeA, arrayB, b3GetLeftChild(nodeB), context);
 	} else if (leafB) {

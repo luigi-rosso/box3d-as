@@ -294,7 +294,7 @@ function printCompound(c: b3CompoundData?): void {
 		pab(nodes[i].aabb);
 		vu32(nodes[i].flagIndex);
 		// C's union: the shape index on a leaf, the height otherwise
-		vi32((nodes[i].flagIndex & 0x80000000) != 0 ? nodes[i].shapeIndex : nodes[i].height);
+		vi32(nodes[i].heightOrShapeIndex);
 		vend();
 	}
 

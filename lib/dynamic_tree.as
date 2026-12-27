@@ -99,13 +99,12 @@ export const B3_ROOT_NODE: i32 = 0;
 	return (flags & B3_LEAF_NODE) == B3_LEAF_NODE ? B3_ROOT_NODE : <i32>(flags & B3_NODE_INDEX_MASK);
 }
 
-// The union is two fields here, so the one a node does not use stays zero.
 export function b3MakeEmptyNode(): b3TreeNode {
 	let node = b3TreeNode();
 	node.aabb.lowerBound = b3Vec3(Infinity, Infinity, Infinity);
 	node.aabb.upperBound = b3Vec3(-Infinity, -Infinity, -Infinity);
 	node.flagIndex = B3_EMPTY_NODE;
-	node.height = 0;
+	node.heightOrShapeIndex = 0;
 	return node;
 }
 
@@ -305,20 +304,20 @@ function b3FreeProxy(tree: b3DynamicTree, proxyId: i32): void {
 }
 
 @inline function b3GetNodeHeight(node: b3TreeNode): i32 {
-	return b3IsLeaf(node) ? 0 : node.height;
+	return b3IsLeaf(node) ? 0 : node.heightOrShapeIndex;
 }
 
 // The internal node above a children pair
 function b3MakeInternalNode(nodes: StaticArray<b3TreeNode>, pair: i32): b3TreeNode {
 	let flags1 = nodes[pair].flagIndex;
 	let flags2 = nodes[pair + 1].flagIndex;
-	let height1 = (flags1 & B3_LEAF_NODE) == B3_LEAF_NODE ? 0 : nodes[pair].height;
-	let height2 = (flags2 & B3_LEAF_NODE) == B3_LEAF_NODE ? 0 : nodes[pair + 1].height;
+	let height1 = (flags1 & B3_LEAF_NODE) == B3_LEAF_NODE ? 0 : nodes[pair].heightOrShapeIndex;
+	let height2 = (flags2 & B3_LEAF_NODE) == B3_LEAF_NODE ? 0 : nodes[pair + 1].heightOrShapeIndex;
 
 	let node = b3TreeNode();
 	node.aabb = b3UnionPairV(nodes, pair);
 	node.flagIndex = <u32>pair | ((flags1 | flags2) & B3_MOVED_NODE);
-	node.height = 1 + b3MaxInt(height1, height2);
+	node.heightOrShapeIndex = 1 + b3MaxInt(height1, height2);
 	return node;
 }
 
@@ -326,7 +325,7 @@ function b3MakeLeafNode(aabb: b3AABB, proxyId: i32, userData: u64, moved: bool):
 	let node = b3TreeNode();
 	node.aabb = aabb;
 	node.flagIndex = <u32>proxyId | B3_LEAF_NODE | (moved ? B3_MOVED_NODE : 0);
-	node.shapeIndex = <i32><u32>userData;
+	node.heightOrShapeIndex = <i32><u32>userData;
 	return node;
 }
 
@@ -808,8 +807,7 @@ function b3ValidateSubtree(tree: b3DynamicTree, nodeIndex: i32, leafCount: ref i
 		let proxyId = b3GetProxyId(node);
 		B3_ASSERT(0 <= proxyId && proxyId < tree.proxyCapacity);
 		B3_ASSERT(tree.proxies[proxyId].node == nodeIndex);
-		B3_ASSERT(<i32><u32>tree.proxies[proxyId].userData == node.shapeIndex);
-		B3_ASSERT(node.height == 0);
+		B3_ASSERT(<i32><u32>tree.proxies[proxyId].userData == node.heightOrShapeIndex);
 		leafCount += 1;
 		return 0;
 	}
@@ -819,7 +817,6 @@ function b3ValidateSubtree(tree: b3DynamicTree, nodeIndex: i32, leafCount: ref i
 	B3_ASSERT(tree.parents[pair] == nodeIndex);
 	B3_ASSERT(tree.parents[pair + 1] == nodeIndex);
 	B3_ASSERT(tree.dfsOrdered == false || nodeIndex < pair);
-	B3_ASSERT(node.shapeIndex == 0);
 
 	let c1 = tree.nodes[pair];
 	let c2 = tree.nodes[pair + 1];
@@ -831,7 +828,7 @@ function b3ValidateSubtree(tree: b3DynamicTree, nodeIndex: i32, leafCount: ref i
 	let height1 = b3ValidateSubtree(tree, pair, leafCount);
 	let height2 = b3ValidateSubtree(tree, pair + 1, leafCount);
 	let height = 1 + b3MaxInt(height1, height2);
-	B3_ASSERT(node.height == height);
+	B3_ASSERT(node.heightOrShapeIndex == height);
 	return height;
 }
 
@@ -982,7 +979,7 @@ function b3QueryTreeStack<V>(
 			let flags = node.flagIndex;
 			if ((flags & B3_LEAF_NODE) == B3_LEAF_NODE) {
 				let proxyId = <i32>(flags & B3_NODE_INDEX_MASK);
-				let userData = <u64><u32>node.shapeIndex;
+				let userData = <u64><u32>node.heightOrShapeIndex;
 				if (hasProxies) {
 					ref proxy = proxies[proxyId];
 					if (b3TestCategory(proxy.categoryBits, maskBits, requireAllBits) == false) {
@@ -1086,7 +1083,7 @@ function b3QueryClosestTreeStack(
 		let flags = node.flagIndex;
 		if ((flags & B3_LEAF_NODE) == B3_LEAF_NODE) {
 			let proxyId = <i32>(flags & B3_NODE_INDEX_MASK);
-			let userData = <u64><u32>node.shapeIndex;
+			let userData = <u64><u32>node.heightOrShapeIndex;
 			if (hasProxies) {
 				ref proxy = proxies[proxyId];
 				if (b3TestCategory(proxy.categoryBits, maskBits, requireAllBits) == false) {
@@ -1248,7 +1245,7 @@ function b3RayCastTreeStack(
 			if (hitLeaf) {
 				ref hit = nodes[hitIndex];
 				let proxyId = b3GetProxyId(hit);
-				let userData = <u64><u32>hit.shapeIndex;
+				let userData = <u64><u32>hit.heightOrShapeIndex;
 				if (hasProxies) {
 					ref proxy = proxies[proxyId];
 					if (b3TestCategory(proxy.categoryBits, maskBits, requireAllBits) == false) {
@@ -1402,7 +1399,7 @@ function b3BoxCastTreeStack(
 			if (hitLeaf) {
 				ref hit = nodes[hitIndex];
 				let proxyId = b3GetProxyId(hit);
-				let userData = <u64><u32>hit.shapeIndex;
+				let userData = <u64><u32>hit.heightOrShapeIndex;
 				if (hasProxies) {
 					ref proxy = proxies[proxyId];
 					if (b3TestCategory(proxy.categoryBits, maskBits, requireAllBits) == false) {

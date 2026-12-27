@@ -99,21 +99,6 @@ function hmixAABB(a: b3AABB): void {
 	hmixf(a.upperBound.z);
 }
 
-// C's union: a leaf reads the shape index, an internal node its height
-@inline function nodeUnion(n: b3TreeNode): i32 {
-	return (n.flagIndex & B3_LEAF_NODE) == B3_LEAF_NODE ? n.shapeIndex : n.height;
-}
-
-// Counts nodes whose unused union member is nonzero, which C cannot represent
-let aliasCount = 0;
-
-function checkAlias(n: b3TreeNode): void {
-	let leaf = (n.flagIndex & B3_LEAF_NODE) == B3_LEAF_NODE;
-	if ((leaf && n.height != 0) || (leaf == false && n.shapeIndex != 0)) {
-		aliasCount += 1;
-	}
-}
-
 function treeHash(): u32 {
 	h_state = 2166136261;
 	hmix(<u32>tree.nodeEnd);
@@ -129,7 +114,7 @@ function treeHash(): u32 {
 		ref n = nodes[i];
 		hmixAABB(n.aabb);
 		hmix(n.flagIndex);
-		hmix(<u32>nodeUnion(n));
+		hmix(<u32>n.heightOrShapeIndex);
 		hmix(<u32>parents[i]);
 	}
 	let proxies = tree.proxies;
@@ -168,8 +153,7 @@ function vstats(tag: string, s: b3TreeStats): void {
 function vnode(n: b3TreeNode): void {
 	vaabb(n.aabb);
 	vu32(n.flagIndex);
-	vi32(nodeUnion(n));
-	checkAlias(n);
+	vi32(n.heightOrShapeIndex);
 }
 
 function emitHeader(tag: string): void {
@@ -205,7 +189,6 @@ function emitTree(tag: string): void {
 	emitHeader(tag);
 	emitStats();
 
-	aliasCount = 0;
 	for (let i = 0; i < tree.nodeCapacity; ++i) {
 		vtag("n");
 		vi32(i);
@@ -243,8 +226,6 @@ function emitTree(tag: string): void {
 		vend();
 	}
 
-	vtag("alias");
-	vi32(aliasCount);
 	vend();
 }
 

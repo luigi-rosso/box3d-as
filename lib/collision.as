@@ -266,13 +266,8 @@ export struct b3TreeNode {
 	/// bits 0-29 : index of the sibling pair node or the proxy id for a leaf
 	flagIndex: u32 = 0; // 4
 
-	// The C union becomes one field per member; they do not alias.
-
-	/// The height of an internal node. A leaf has zero height.
-	height: i32 = 0;
-
-	/// The shape index for a leaf. Truncated from proxy user data.
-	shapeIndex: i32 = 0;
+	/// C's union: the height of an internal node, or a leaf's shape index truncated from proxy user data.
+	heightOrShapeIndex: i32 = 0;
 }
 
 /// Separate storage for tree leaves.
