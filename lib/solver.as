@@ -1387,9 +1387,8 @@ export function b3FinishParallelFinalize(world: b3World, stepContext: b3StepCont
 	}
 }
 
-// The part of finalize that only touches the body: its new pose and world inertia. The sleep velocity, the largest
-// position change and the largest velocity wait in deltaRotation, which finalize resets. Returns the end of the
-// bodies done.
+// Moves the body and returns the end of the bodies done. The sleep velocity, largest position change and largest
+// velocity wait in deltaRotation, which finalize resets.
 function b3FinalizeMotion(state: usize, sim: usize, simIndex: i32, endIndex: i32, invTimeStep: f32, ahead: bool): i32 {
 	if (ASC_FEATURE_SIMD) {
 		if (ahead && simIndex + 4 <= endIndex) {
