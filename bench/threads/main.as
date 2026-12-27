@@ -143,6 +143,8 @@ const SCENE_CHAINS: i32 = 3;
 const SCENE_NAMES: StaticArray<string> = [
 	"chains", "plank_pile", "mesh_drop", "village", "queries", "capsule_mesh", "heightfield", "mover", "card_house",
 	"bullets",
+	"joint_grid",
+	"rain",
 ];
 const QUERY_NAMES: StaticArray<string> = ["qRay", "qRayAll", "qShapeCast", "qOverlap", "qMover"];
 const STAGE_COUNT: i32 = 23;
