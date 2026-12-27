@@ -116,7 +116,7 @@ export class ShadowCascades {
         let high = span.high;
         for (let i = 0; i < RAYS * RAYS && low <= high; i++) {
             let sx = camera.width * <f32>(i % RAYS) / <f32>(RAYS - 1);
-            let sy = camera.height * <f32>(i / RAYS) / <f32>(RAYS - 1);
+            let sy = camera.height * <f32><i32>(i / RAYS) / <f32>(RAYS - 1);
             // Height climbs along the ray at this rate per unit of view depth.
             let climb = camera.forward.y + camera.right.y * (sx - camera.cx) / camera.focal +
                 camera.up.y * (camera.cy - sy) / camera.focal;

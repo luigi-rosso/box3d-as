@@ -89,19 +89,19 @@ function randomAxisAngle(scene: PhysicsScene): b3Quat {
 
 // shared/benchmarks.c CreateLargePyramid at a fifth of the benchmark's base.
 class PyramidScene extends PhysicsScene {
-    name(): string {
+    override name(): string {
         return "Pyramid";
     }
 
-    hint(): string {
+    override hint(): string {
         return "210 boxes, 20 at the base. Drag a box out of the side, or Tab to shoot.";
     }
 
-    home(camera: OrbitCamera): void {
+    override home(camera: OrbitCamera): void {
         camera.animateTo(v3(0, 8, 0), 40, 0.55, 0.3);
     }
 
-    build(): void {
+    override build(): void {
         // About five boxes of mass, so a shot punches through rather than bouncing off
         this.shotRadius = 0.4;
         this.shotDensity = 20;
@@ -129,19 +129,19 @@ class PyramidScene extends PhysicsScene {
 
 // samples/sample_stacking.cpp CardHouse.
 class CardHouseScene extends PhysicsScene {
-    name(): string {
+    override name(): string {
         return "Card house";
     }
 
-    hint(): string {
+    override hint(): string {
         return "Playing cards 2 mm thick leaning on friction alone. Pull one, or shoot.";
     }
 
-    home(camera: OrbitCamera): void {
+    override home(camera: OrbitCamera): void {
         camera.animateTo(v3(0.8, 0.8, 0), 4.6, 0.32, 0.22);
     }
 
-    build(): void {
+    override build(): void {
         this.shotRadius = 0.06;
         this.shotSpeed = 8;
         this.contactScale = 0.06;
@@ -203,20 +203,20 @@ class CardHouseScene extends PhysicsScene {
 class RagdollScene extends PhysicsScene {
     anchorY: f32 = 0;
 
-    name(): string {
+    override name(): string {
         return "Ragdolls and chain";
     }
 
-    hint(): string {
+    override hint(): string {
         return "Eight spherical joints swing a wrecking ball through six ragdolls. J hides joints.";
     }
 
-    home(camera: OrbitCamera): void {
+    override home(camera: OrbitCamera): void {
         camera.animateTo(v3(0, 5, 0), 17, 0.42, 0.2);
         camera.include(v3(-1.5, 0, -1.5), v3(1.5, this.anchorY + 0.2, 1.5));
     }
 
-    build(): void {
+    override build(): void {
         addGroundBox(this, 20);
 
         let linkCount = 8;
@@ -285,27 +285,27 @@ class RainScene extends PhysicsScene {
     falling: Array<b3BodyId> = new Array<b3BodyId>();
     spawned: i32 = 0;
 
-    name(): string {
+    override name(): string {
         return "Rain on mesh";
     }
 
-    hint(): string {
+    override hint(): string {
         return "Capsules and boxes fall on a 3200 triangle wave mesh, the oldest recycled past 260.";
     }
 
-    home(camera: OrbitCamera): void {
+    override home(camera: OrbitCamera): void {
         camera.animateTo(v3(0, 0, 0), 40, 0.5, 0.62);
     }
 
     // The wave b3CreateWaveMesh lays out, between its vertices.
-    groundHeight(x: f32, z: f32): f32 {
+    override groundHeight(x: f32, z: f32): f32 {
         let half: f32 = 0.5 * <f32>RAIN_GRID;
         let ix = x + half;
         let iz = z + half;
         return RAIN_AMPLITUDE * Mathf.sin(2.0 * B3_PI * RAIN_COLUMN_HZ * ix) * Mathf.sin(2.0 * B3_PI * RAIN_ROW_HZ * iz);
     }
 
-    build(): void {
+    override build(): void {
         this.uneven = true;
         this.falling = new Array<b3BodyId>();
         this.spawned = 0;
@@ -333,7 +333,7 @@ class RainScene extends PhysicsScene {
         }
     }
 
-    preStep(dt: f32): void {
+    override preStep(dt: f32): void {
         if (this.stepCount % RAIN_INTERVAL != 0) {
             return;
         }
@@ -374,19 +374,19 @@ class HeightFieldScene extends PhysicsScene {
     rolling: Array<b3BodyId> = new Array<b3BodyId>();
     origin: f32 = 0;
 
-    name(): string {
+    override name(): string {
         return "Height field";
     }
 
-    hint(): string {
+    override hint(): string {
         return "A 41 by 41 height field. Bodies roll into the valleys past a static compound.";
     }
 
-    home(camera: OrbitCamera): void {
+    override home(camera: OrbitCamera): void {
         camera.animateTo(v3(0, 0, 0), 42, 0.7, 0.58);
     }
 
-    groundHeight(x: f32, z: f32): f32 {
+    override groundHeight(x: f32, z: f32): f32 {
         let field = this.field;
         if (field == null) {
             return 0;
@@ -394,7 +394,7 @@ class HeightFieldScene extends PhysicsScene {
         return fieldHeight(field, x - this.origin, z - this.origin);
     }
 
-    build(): void {
+    override build(): void {
         this.uneven = true;
         this.rolling = new Array<b3BodyId>();
         this.seed = 52977;
@@ -503,7 +503,7 @@ class HeightFieldScene extends PhysicsScene {
         this.rolling.push(id);
     }
 
-    preStep(dt: f32): void {
+    override preStep(dt: f32): void {
         if (this.stepCount % 40 == 0 && this.rolling.length < FIELD_MAX) {
             this.spawn();
         }
@@ -519,7 +519,7 @@ class HeightFieldScene extends PhysicsScene {
         }
     }
 
-    draw(dd: DebugDraw): void {
+    override draw(dd: DebugDraw): void {
         if (this.field == null && this.views.length > 0) {
             let ground = this.views[0];
             if (!ground.built) {
@@ -543,19 +543,19 @@ class BulletScene extends PhysicsScene {
     volley: Array<b3BodyId> = new Array<b3BodyId>();
     stackBullet: b3BodyId = b3_nullBodyId;
 
-    name(): string {
+    override name(): string {
         return "Bullets";
     }
 
-    hint(): string {
+    override hint(): string {
         return "A 500 m/s bullet into a stack, and volleys at 180 m/s into a 20 cm wall. Click or B fires.";
     }
 
-    home(camera: OrbitCamera): void {
+    override home(camera: OrbitCamera): void {
         camera.animateTo(v3(3, 3, -4), 31, 0.95, 0.3);
     }
 
-    build(): void {
+    override build(): void {
         this.shotSpeed = 200;
         this.shotDensity = 10;
         this.maxShots = 12;
@@ -625,7 +625,7 @@ class BulletScene extends PhysicsScene {
         }
     }
 
-    preStep(dt: f32): void {
+    override preStep(dt: f32): void {
         if (this.stepCount == 30) {
             this.launchAtStack();
         }
@@ -656,15 +656,15 @@ class CharacterScene extends PhysicsScene {
     shift: bool = false;
     jumpQueued: bool = false;
 
-    name(): string {
+    override name(): string {
         return "Character";
     }
 
-    hint(): string {
+    override hint(): string {
         return "WASD or arrows walk the capsule, Space jumps, Shift runs. Climb the stairs, push the crates.";
     }
 
-    home(camera: OrbitCamera): void {
+    override home(camera: OrbitCamera): void {
         let p = this.mover.transform.p;
         camera.animateTo(v3(p.x + 4.0, p.y - 0.2, p.z - 1.0), 22, 0.3, 0.55);
         // The level, from the long wall to the short one and out to the ledge.
@@ -672,7 +672,7 @@ class CharacterScene extends PhysicsScene {
         this.following = false;
     }
 
-    build(): void {
+    override build(): void {
         this.mover = new CharacterMover(b3Vec3(MOVER_START_X, 1.4, MOVER_START_Z));
         this.jumpQueued = false;
         addGroundBox(this, 16);
@@ -724,7 +724,7 @@ class CharacterScene extends PhysicsScene {
         b3CreateHullShape(big, shapeDef, b3MakeBoxHull(0.6, 0.6, 0.6).base);
     }
 
-    updateCamera(camera: OrbitCamera): void {
+    override updateCamera(camera: OrbitCamera): void {
         this.forward = normalize(v3(camera.forward.x, 0, camera.forward.z));
         this.right = camera.right;
         let p = toVec3(this.mover.transform.p);
@@ -735,7 +735,7 @@ class CharacterScene extends PhysicsScene {
         this.following = true;
     }
 
-    preStep(dt: f32): void {
+    override preStep(dt: f32): void {
         let throttle = b3Vec2(0.0, 0.0);
         if (this.keyW) {
             throttle.x += 1.0;
@@ -758,7 +758,7 @@ class CharacterScene extends PhysicsScene {
         mover.solveMove(this.worldId, dt, toB3(this.forward), toB3(this.right), throttle, true);
     }
 
-    drawExtra(dd: DebugDraw): void {
+    override drawExtra(dd: DebugDraw): void {
         let mover = this.mover;
         let xf = toXf(mover.transform);
         let c = mover.capsule;
@@ -799,11 +799,11 @@ class CharacterScene extends PhysicsScene {
         return true;
     }
 
-    keyDown(key: i32): bool {
+    override keyDown(key: i32): bool {
         return this.setKey(key, true);
     }
 
-    keyUp(key: i32): bool {
+    override keyUp(key: i32): bool {
         return this.setKey(key, false);
     }
 }
@@ -821,27 +821,27 @@ const PIT_SPIN: f32 = 0.45;
 class ThreadsScene extends PhysicsScene {
     balls: Array<b3BodyId> = new Array<b3BodyId>();
 
-    name(): string {
+    override name(): string {
         return "Threads";
     }
 
-    hint(): string {
+    override hint(): string {
         return "2048 balls and capsules stirred by a paddle. Lanes copy each step out to jobs; parallel calls share the world's memory.";
     }
 
-    home(camera: OrbitCamera): void {
+    override home(camera: OrbitCamera): void {
         camera.animateTo(v3(0, 0, 0), 30, 0.6, 0.8);
         let rim: f32 = PIT_EXTENT + 0.2;
         camera.include(v3(-rim, 0, -rim), v3(rim, 2.0 * PIT_WALL, rim));
     }
 
-    worldDef(): b3WorldDef {
+    override worldDef(): b3WorldDef {
         let def = super.worldDef();
         def.enableSleep = false;
         return def;
     }
 
-    reset(): void {
+    override reset(): void {
         // The lanes hold the world being destroyed
         g_threads.stop(this.worldId);
         super.reset();
@@ -851,13 +851,13 @@ class ThreadsScene extends PhysicsScene {
         b3EnableTrace(true);
     }
 
-    leave(): void {
+    override leave(): void {
         g_threads.stop(this.worldId);
         g_threads.open = false;
         b3EnableTrace(false);
     }
 
-    build(): void {
+    override build(): void {
         this.crowd = true;
         this.balls = new Array<b3BodyId>();
         addGroundBox(this, PIT_EXTENT + 4);
@@ -911,7 +911,7 @@ class ThreadsScene extends PhysicsScene {
         }
     }
 
-    preStep(dt: f32): void {
+    override preStep(dt: f32): void {
         if (this.stepCount % 60 == 0) {
             this.dropEscaped();
         }
@@ -934,7 +934,7 @@ class ThreadsScene extends PhysicsScene {
         }
     }
 
-    postStep(dt: f32): void {
+    override postStep(dt: f32): void {
         b3TraceEnd();
         g_threads.record((b3GetTraceEnd() - b3GetTraceBegin()) * 1000);
     }

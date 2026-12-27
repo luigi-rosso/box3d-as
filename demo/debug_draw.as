@@ -8,7 +8,7 @@
 
 import { Renderer } from "rive/renderer";
 import { Paint, PaintStyle, StrokeJoin, StrokeCap } from "rive/paint";
-import { Path, FillRule } from "rive/path";
+import { Path } from "rive/path";
 import { Vector } from "rive/vector";
 import { Mat2D } from "rive/mat2d";
 import { Color } from "rive/color";
@@ -305,6 +305,25 @@ function addStadium(path: Path, x1: f32, y1: f32, r1: f32, x2: f32, y2: f32, r2:
     path.close();
 }
 
+// A closed polygon of m points from f[o], wound clockwise on screen, the only winding a path fills.
+function addClockwise(path: Path, f: StaticArray<f32>, o: i32, m: i32): void {
+    let area: f32 = 0;
+    for (let k = 0; k < m; k++) {
+        let j = (k + 1) % m;
+        area += f[o + 2 * k] * f[o + 1 + 2 * j] - f[o + 2 * j] * f[o + 1 + 2 * k];
+    }
+    for (let k = 0; k < m; k++) {
+        let kk = area >= 0 ? k : m - 1 - k;
+        let p = Vector.xy(f[o + 2 * kk], f[o + 1 + 2 * kk]);
+        if (k == 0) {
+            path.moveTo(p);
+        } else {
+            path.lineTo(p);
+        }
+    }
+    path.close();
+}
+
 class Label {
     text: Text = new Text();
     value: string = "";
@@ -390,7 +409,6 @@ export class DebugDraw {
     private boxCorners: StaticArray<Vec3> = new StaticArray<Vec3>(8);
 
     private path: Path = new Path();
-    // Feathered fills need the clockwise fill rule.
     private soft: Path = new Path();
     private fillPaint: Paint = new Paint();
     private edgePaint: Paint = new Paint();
@@ -398,8 +416,6 @@ export class DebugDraw {
     private linePaint: Paint = new Paint();
 
     constructor() {
-        this.path.fillRule = FillRule.nonZero;
-        this.soft.fillRule = FillRule.clockwise;
         this.fillPaint.style = PaintStyle.fill;
         this.edgePaint.style = PaintStyle.stroke;
         this.edgePaint.thickness = 1;
@@ -1317,12 +1333,7 @@ export class DebugDraw {
         let kind = this.kind[i];
         path.reset();
         if (kind == K_POLY) {
-            let m = this.count[i] / 2;
-            path.moveTo(Vector.xy(f[o], f[o + 1]));
-            for (let k = 1; k < m; k++) {
-                path.lineTo(Vector.xy(f[o + 2 * k], f[o + 2 * k + 1]));
-            }
-            path.close();
+            addClockwise(path, f, o, this.count[i] / 2);
             this.fillPaint.color = this.fill[i];
             renderer.drawPath(path, this.fillPaint);
             this.edgePaint.color = this.edge[i];
@@ -1341,25 +1352,9 @@ export class DebugDraw {
             renderer.drawPath(path, this.edgePaint);
             this.drawCalls++;
         } else if (kind == K_SHADOW) {
-            let m = (this.count[i] - 1) / 2;
-            // Feathered fills need clockwise winding on screen.
-            let area: f32 = 0;
-            for (let k = 0; k < m; k++) {
-                let j = (k + 1) % m;
-                area += f[o + 1 + 2 * k] * f[o + 2 + 2 * j] - f[o + 1 + 2 * j] * f[o + 2 + 2 * k];
-            }
             let soft = this.soft;
             soft.reset();
-            for (let k = 0; k < m; k++) {
-                let kk = area >= 0 ? k : m - 1 - k;
-                let p = Vector.xy(f[o + 1 + 2 * kk], f[o + 2 + 2 * kk]);
-                if (k == 0) {
-                    soft.moveTo(p);
-                } else {
-                    soft.lineTo(p);
-                }
-            }
-            soft.close();
+            addClockwise(soft, f, o + 1, (this.count[i] - 1) / 2);
             this.softPaint.color = this.fill[i];
             this.softPaint.feather = f[o];
             renderer.drawPath(soft, this.softPaint);

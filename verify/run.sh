@@ -51,7 +51,7 @@ for m in "${modules[@]}"; do
     echo "$m: C driver failed to build"; ok=0
   elif ! "out/$m.cref" > "vectors/$m.txt"; then
     echo "$m: C driver failed"; ok=0
-  elif ! "$RASC" "as/$m.as" --path "$AS_STD" --lib "$AS_STD/assembly" --runtime frame \
+  elif ! "$RASC" "as/$m.as" --root "$here/.." --path "$AS_STD" --lib "$AS_STD/assembly" --runtime frame \
       $RASC_FLAGS "${aflags[@]}" -o "out/$m.wasm"; then
     echo "$m: rasc failed"; ok=0
   else

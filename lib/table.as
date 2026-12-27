@@ -163,7 +163,7 @@ export function b3AddKey(set: b3HashSet, key: u64): bool {
     return true;
   }
 
-  if (2 * set.count >= set.capacity) {
+  if (<u32>(2 * set.count) >= set.capacity) {
     b3GrowTable(set);
   }
 

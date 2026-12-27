@@ -12,7 +12,7 @@ bound to a view model the script writes.
 
 | File | What it holds |
 |---|---|
-| `rive.yaml` | project; `main: Box3D`, `scripting: wasm`, `dangerouslyFast: true`; compiles `lib/`, excludes `demo/gen`, `verify`, `bench`, `notes` |
+| `rive.yaml` | project; `main: Box3D`, `scripting: wasm`; compiles `lib/`, excludes `demo/gen`, `verify`, `bench`, `notes` |
 | `main.as` | the `Main` layout: steps and draws the scene, camera and pointer input, keys, follows the view model |
 | `demo/shell.rml` | generated, do not edit: the `Box3D` artboard, its panels, state machine and the `Demo` view model |
 | `demo/gen/shell.py` | writes `demo/shell.rml`: theme, layout, icons, controls, the view model |
@@ -34,10 +34,11 @@ bound to a view model the script writes.
 | `demo/threads_graph.as` | `ThreadsGraph`, the script in the Threads panel that draws the timeline and the step history |
 | `demo/fonts/InterVariable.ttf` | Inter variable (OFL, license beside it), used at weight 300 and 420 with tabular figures |
 
-`dangerouslyFast` is on because the live window otherwise plays the fueled
-debug bake, whose 200 ms script budget a single physics step can exceed (the
-first capture after re-including `lib/` trapped in `advance`). The cost is no
-breakpoints, and a runaway loop hangs instead of trapping.
+The project set `dangerouslyFast` while the live window played a fueled debug
+bake, whose 200 ms script budget a single physics step can exceed. On rive
+master every bake but a `--debug` one is optimized and carries no fuel, and
+the key no longer changes a byte of one, so it is gone. `--debug`, `--serve`
+and `--test` bakes do carry fuel, and with it the budget.
 
 ## Running
 
@@ -964,9 +965,9 @@ The ambient and the static cache, 1280 by 800, interpreted, 150 frames, in
   Variable axes and `tnum` go through `Font.withOptions`.
 - A text run without a paint draws nothing unless `Text.draw` is given one,
   and `Text.maxWidth` only wraps with `sizing = TextSizing.autoHeight`.
-- Feathered fills need `FillRule.clockwise` and clockwise winding on screen;
-  the debug draw keeps a second `Path` for them, and the main path stays
-  `nonZero` so faces fill whatever their projected winding.
+- A path fills only where it winds clockwise on screen (rive#16201 removed
+  `FillRule`), so the debug draw winds each face and shadow by its signed area
+  (`addClockwise`).
 - Pointer events carry no buttons or modifiers; Shift is tracked from
   keyboard events (keys 340 and 344).
 - `--key=3` sends key code 3; digits are `key0` through `key9`.
