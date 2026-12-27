@@ -123,12 +123,24 @@ import {
 	b3World_CastRay,
 	b3World_CastShape,
 	b3World_OverlapShape,
+	b3Joint_GetType,
+	b3RevoluteJoint_EnableLimit,
+	b3RevoluteJoint_EnableMotor,
+	b3RevoluteJoint_EnableSpring,
+	b3SphericalJoint_EnableConeLimit,
+	b3SphericalJoint_EnableMotor,
+	b3SphericalJoint_EnableSpring,
+	b3SphericalJoint_EnableTwistLimit,
+	b3_kinematicBody,
+	b3Body_SetMotionLocks,
+	b3MotionLocks,
 } from "../../lib/box3d";
 
 export const SCENE_MOVER_PLANE_CAPACITY: i32 = 8;
 export const SCENE_SUBSTEP_COUNT: i32 = 4;
 export const SCENE_QUERY_MOVER_COUNT: i32 = 8;
 const SCENE_RAIN_GRID_COUNT: i32 = 5;
+const SCENE_MIX_GRID_COUNT: i32 = 24;
 const SCENE_RAIN_GROUP_SIZE: i32 = 3;
 
 // Query kinds timed and hashed by the village and queries scenes
@@ -196,6 +208,10 @@ export class Scene {
 	rainBodies: Int32Array = new Int32Array(SCENE_RAIN_GRID_COUNT * SCENE_RAIN_GRID_COUNT);
 	rainColumnCount: i32 = 0;
 	rainColumnIndex: i32 = 0;
+
+	// Joint mix scene
+	mixedJoints: StaticArray<b3JointId> = new StaticArray<b3JointId>(2 * SCENE_MIX_GRID_COUNT * SCENE_MIX_GRID_COUNT);
+	mixedJointCount: i32 = 0;
 }
 
 const s_sceneNames: StaticArray<string> = [
@@ -214,6 +230,7 @@ const s_sceneNames: StaticArray<string> = [
 	"queries",
 	"joint_grid",
 	"rain",
+	"joint_mix",
 ];
 
 export function Scene_GetCount(): i32 {
@@ -2145,6 +2162,155 @@ function CreateJointGrid(scene: Scene): void {
 	}
 }
 
+function Scene_Chance(scene: Scene, odds: f32): bool {
+	return Scene_RandomFloat(scene, 0.0, 1.0) < odds;
+}
+
+function Scene_AddMixedJoint(scene: Scene, bodyA: b3BodyId, bodyB: b3BodyId, anchorA: b3Vec3, anchorB: b3Vec3): void {
+	let x: f32 = Scene_RandomFloat(scene, -1.0, 1.0);
+	let y: f32 = Scene_RandomFloat(scene, -1.0, 1.0);
+	let z: f32 = Scene_RandomFloat(scene, -1.0, 1.0);
+	let frame = b3NormalizeQuat(b3Quat(b3Vec3(x, y, z), 1.0));
+	let plain = Scene_Chance(scene, 0.2);
+	let spring = Scene_Chance(scene, 0.4) && plain == false;
+	let motor = Scene_Chance(scene, 0.4) && plain == false;
+	let limit = Scene_Chance(scene, 0.6) && plain == false;
+	let cone = Scene_Chance(scene, 0.5) && plain == false;
+	let threshold = Scene_Chance(scene, 0.02);
+	let hertz: f32 = Scene_RandomFloat(scene, 0.5, 4.0);
+	let torque: f32 = Scene_RandomFloat(scene, 1.0, 200.0);
+	let speed: f32 = Scene_RandomFloat(scene, -2.0, 2.0);
+	let angle: f32 = Scene_RandomFloat(scene, 0.05, 0.8);
+
+	let jointId: b3JointId;
+	if (Scene_Chance(scene, 0.5)) {
+		let jointDef = b3DefaultRevoluteJointDef();
+		jointDef.base.bodyIdA = bodyA;
+		jointDef.base.bodyIdB = bodyB;
+		jointDef.base.localFrameA = b3Transform(anchorA, frame);
+		jointDef.base.localFrameB = b3Transform(anchorB, frame);
+		jointDef.base.forceThreshold = threshold ? 10.0 : jointDef.base.forceThreshold;
+		jointDef.enableSpring = spring;
+		jointDef.hertz = hertz;
+		jointDef.dampingRatio = 0.5;
+		jointDef.targetAngle = 0.5 * angle;
+		jointDef.enableMotor = motor;
+		jointDef.motorSpeed = speed;
+		jointDef.maxMotorTorque = torque;
+		jointDef.enableLimit = limit;
+		jointDef.lowerAngle = -angle;
+		jointDef.upperAngle = 0.5 * angle;
+		jointId = b3CreateRevoluteJoint(scene.worldId, jointDef);
+	} else {
+		let jointDef = b3DefaultSphericalJointDef();
+		jointDef.base.bodyIdA = bodyA;
+		jointDef.base.bodyIdB = bodyB;
+		jointDef.base.localFrameA = b3Transform(anchorA, frame);
+		jointDef.base.localFrameB = b3Transform(anchorB, frame);
+		jointDef.base.forceThreshold = threshold ? 10.0 : jointDef.base.forceThreshold;
+		jointDef.enableSpring = spring;
+		jointDef.hertz = hertz;
+		jointDef.dampingRatio = 0.5;
+		jointDef.targetRotation = b3NormalizeQuat(b3Quat(b3Vec3(0.1 * y, 0.1 * z, 0.1 * x), 1.0));
+		jointDef.enableMotor = motor;
+		jointDef.motorVelocity = b3Vec3(speed, 0.5 * speed, -speed);
+		jointDef.maxMotorTorque = torque;
+		jointDef.enableTwistLimit = limit;
+		jointDef.lowerTwistAngle = -angle;
+		jointDef.upperTwistAngle = 0.5 * angle;
+		jointDef.enableConeLimit = cone;
+		jointDef.coneAngle = angle;
+		jointId = b3CreateSphericalJoint(scene.worldId, jointDef);
+	}
+
+	scene.mixedJoints[scene.mixedJointCount] = jointId;
+	scene.mixedJointCount += 1;
+}
+
+// Not from upstream. A hanging net of spherical and revolute joints with every mix of options, on static and moving
+// kinematic anchors, with some bodies that cannot turn or are locked on an axis.
+function CreateJointMix(scene: Scene): void {
+	let n = SCENE_MIX_GRID_COUNT;
+	let shapeDef = b3DefaultShapeDef();
+	shapeDef.filter.categoryBits = 2;
+	shapeDef.filter.maskBits = 0xfffffffd;
+	let box = b3MakeBoxHull(0.3, 0.2, 0.4);
+
+	let index = 0;
+	for (let k = 0; k < n; ++k) {
+		for (let i = 0; i < n; ++i) {
+			let bodyDef = b3DefaultBodyDef();
+			bodyDef.position = b3Vec3(<f32>k, -<f32>i, 0.0);
+			if (i == 0) {
+				bodyDef.type = k % 3 == 0 ? b3_kinematicBody : b3_staticBody;
+				if (k % 3 == 0) {
+					bodyDef.linearVelocity = b3Vec3(0.0, 0.2, 0.1);
+					bodyDef.angularVelocity = b3Vec3(0.0, 0.3, 0.0);
+				}
+			} else {
+				bodyDef.type = b3_dynamicBody;
+				let fixed = Scene_Chance(scene, 0.25);
+				bodyDef.motionLocks.angularX = fixed;
+				bodyDef.motionLocks.angularY = fixed;
+				bodyDef.motionLocks.angularZ = fixed;
+				bodyDef.motionLocks.linearZ = Scene_Chance(scene, 0.05);
+			}
+
+			let body = Scene_AddBody(scene, bodyDef);
+			b3CreateHullShape(body, shapeDef, box.base);
+
+			if (i > 0) {
+				Scene_AddMixedJoint(scene, scene.bodies[index - 1], body, b3Vec3(0.0, -0.5, 0.0), b3Vec3(0.0, 0.5, 0.0));
+			}
+
+			if (k > 0 && i > 0 && Scene_Chance(scene, 0.6)) {
+				Scene_AddMixedJoint(scene, scene.bodies[index - n], body, b3Vec3(0.5, 0.0, 0.0), b3Vec3(-0.5, 0.0, 0.0));
+			}
+
+			index += 1;
+		}
+	}
+}
+
+// Turns options on and off so a joint can carry impulses from a part that no longer runs
+function Scene_StepJointMix(scene: Scene, stepIndex: i32): void {
+	if (stepIndex % 40 != 20) {
+		return;
+	}
+
+	for (let i = 0; i < scene.bodies.length; ++i) {
+		if (i % SCENE_MIX_GRID_COUNT != 0 && Scene_Chance(scene, 0.3)) {
+			let locks = b3MotionLocks();
+			let fixed = Scene_Chance(scene, 0.5);
+			locks.angularX = fixed;
+			locks.angularY = fixed;
+			locks.angularZ = fixed;
+			b3Body_SetMotionLocks(scene.bodies[i], locks);
+		}
+	}
+
+	for (let i = 0; i < scene.mixedJointCount; ++i) {
+		if (Scene_Chance(scene, 0.3) == false) {
+			continue;
+		}
+
+		let jointId = scene.mixedJoints[i];
+		let spring = Scene_Chance(scene, 0.4);
+		let motor = Scene_Chance(scene, 0.4);
+		let limit = Scene_Chance(scene, 0.4);
+		if (b3Joint_GetType(jointId) == b3_revoluteJoint) {
+			b3RevoluteJoint_EnableSpring(jointId, spring);
+			b3RevoluteJoint_EnableMotor(jointId, motor);
+			b3RevoluteJoint_EnableLimit(jointId, limit);
+		} else {
+			b3SphericalJoint_EnableSpring(jointId, spring);
+			b3SphericalJoint_EnableMotor(jointId, motor);
+			b3SphericalJoint_EnableTwistLimit(jointId, limit);
+			b3SphericalJoint_EnableConeLimit(jointId, limit);
+		}
+	}
+}
+
 const s_rainGridSize: f32 = 15.0;
 
 // shared/benchmarks.c CreateRain on a 5 x 5 grid (release: 10 x 10)
@@ -2252,6 +2418,8 @@ export function Scene_Create(scene: Scene, name: string, workerCount: i32): bool
 		CreateQueries(scene);
 	} else if (name == "joint_grid") {
 		CreateJointGrid(scene);
+	} else if (name == "joint_mix") {
+		CreateJointMix(scene);
 	} else if (name == "rain") {
 		CreateRain(scene);
 	} else {
@@ -2279,6 +2447,8 @@ export function Scene_Step(scene: Scene, stepIndex: i32): void {
 		Scene_StepVillage(scene, stepIndex);
 	} else if (scene.name == "queries") {
 		Scene_StepQueries(scene, stepIndex, timeStep);
+	} else if (scene.name == "joint_mix") {
+		Scene_StepJointMix(scene, stepIndex);
 	} else if (scene.name == "rain") {
 		Scene_StepRain(scene, stepIndex);
 	}

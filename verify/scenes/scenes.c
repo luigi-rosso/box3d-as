@@ -15,6 +15,7 @@ static const char* s_sceneNames[] = {
 	"pyramid",	   "large_pyramid", "card_house", "chains",		 "capsule_mesh",
 	"heightfield", "bullets",		"mover",	  "many_bodies", "plank_pile",
 	"mesh_drop",   "village",		"queries",	  "joint_grid",	 "rain",
+	"joint_mix",
 };
 
 int Scene_GetCount( void )
@@ -2182,6 +2183,180 @@ static void CreateJointGrid( Scene* scene )
 	}
 }
 
+static bool Scene_Chance( Scene* scene, float odds )
+{
+	return Scene_RandomFloat( scene, 0.0f, 1.0f ) < odds;
+}
+
+static void Scene_AddMixedJoint( Scene* scene, b3BodyId bodyA, b3BodyId bodyB, b3Vec3 anchorA, b3Vec3 anchorB )
+{
+	float x = Scene_RandomFloat( scene, -1.0f, 1.0f );
+	float y = Scene_RandomFloat( scene, -1.0f, 1.0f );
+	float z = Scene_RandomFloat( scene, -1.0f, 1.0f );
+	b3Quat frame = b3NormalizeQuat( (b3Quat){ { x, y, z }, 1.0f } );
+	bool plain = Scene_Chance( scene, 0.2f );
+	bool spring = Scene_Chance( scene, 0.4f ) && plain == false;
+	bool motor = Scene_Chance( scene, 0.4f ) && plain == false;
+	bool limit = Scene_Chance( scene, 0.6f ) && plain == false;
+	bool cone = Scene_Chance( scene, 0.5f ) && plain == false;
+	bool threshold = Scene_Chance( scene, 0.02f );
+	float hertz = Scene_RandomFloat( scene, 0.5f, 4.0f );
+	float torque = Scene_RandomFloat( scene, 1.0f, 200.0f );
+	float speed = Scene_RandomFloat( scene, -2.0f, 2.0f );
+	float angle = Scene_RandomFloat( scene, 0.05f, 0.8f );
+
+	b3JointId jointId;
+	if ( Scene_Chance( scene, 0.5f ) )
+	{
+		b3RevoluteJointDef jointDef = b3DefaultRevoluteJointDef();
+		jointDef.base.bodyIdA = bodyA;
+		jointDef.base.bodyIdB = bodyB;
+		jointDef.base.localFrameA = (b3Transform){ anchorA, frame };
+		jointDef.base.localFrameB = (b3Transform){ anchorB, frame };
+		jointDef.base.forceThreshold = threshold ? 10.0f : jointDef.base.forceThreshold;
+		jointDef.enableSpring = spring;
+		jointDef.hertz = hertz;
+		jointDef.dampingRatio = 0.5f;
+		jointDef.targetAngle = 0.5f * angle;
+		jointDef.enableMotor = motor;
+		jointDef.motorSpeed = speed;
+		jointDef.maxMotorTorque = torque;
+		jointDef.enableLimit = limit;
+		jointDef.lowerAngle = -angle;
+		jointDef.upperAngle = 0.5f * angle;
+		jointId = b3CreateRevoluteJoint( scene->worldId, &jointDef );
+	}
+	else
+	{
+		b3SphericalJointDef jointDef = b3DefaultSphericalJointDef();
+		jointDef.base.bodyIdA = bodyA;
+		jointDef.base.bodyIdB = bodyB;
+		jointDef.base.localFrameA = (b3Transform){ anchorA, frame };
+		jointDef.base.localFrameB = (b3Transform){ anchorB, frame };
+		jointDef.base.forceThreshold = threshold ? 10.0f : jointDef.base.forceThreshold;
+		jointDef.enableSpring = spring;
+		jointDef.hertz = hertz;
+		jointDef.dampingRatio = 0.5f;
+		jointDef.targetRotation = b3NormalizeQuat( (b3Quat){ { 0.1f * y, 0.1f * z, 0.1f * x }, 1.0f } );
+		jointDef.enableMotor = motor;
+		jointDef.motorVelocity = (b3Vec3){ speed, 0.5f * speed, -speed };
+		jointDef.maxMotorTorque = torque;
+		jointDef.enableTwistLimit = limit;
+		jointDef.lowerTwistAngle = -angle;
+		jointDef.upperTwistAngle = 0.5f * angle;
+		jointDef.enableConeLimit = cone;
+		jointDef.coneAngle = angle;
+		jointId = b3CreateSphericalJoint( scene->worldId, &jointDef );
+	}
+
+	scene->mixedJoints[scene->mixedJointCount] = jointId;
+	scene->mixedJointCount += 1;
+}
+
+// Not from upstream. A hanging net of spherical and revolute joints with every mix of options, on static and moving
+// kinematic anchors, with some bodies that cannot turn or are locked on an axis.
+static void CreateJointMix( Scene* scene )
+{
+	int n = SCENE_MIX_GRID_COUNT;
+	b3ShapeDef shapeDef = b3DefaultShapeDef();
+	shapeDef.filter.categoryBits = 2;
+	shapeDef.filter.maskBits = ~2u;
+	b3BoxHull box = b3MakeBoxHull( 0.3f, 0.2f, 0.4f );
+
+	int index = 0;
+	for ( int k = 0; k < n; ++k )
+	{
+		for ( int i = 0; i < n; ++i )
+		{
+			b3BodyDef bodyDef = b3DefaultBodyDef();
+			bodyDef.position = (b3Pos){ (float)k, -(float)i, 0.0f };
+			if ( i == 0 )
+			{
+				bodyDef.type = k % 3 == 0 ? b3_kinematicBody : b3_staticBody;
+				if ( k % 3 == 0 )
+				{
+					bodyDef.linearVelocity = (b3Vec3){ 0.0f, 0.2f, 0.1f };
+					bodyDef.angularVelocity = (b3Vec3){ 0.0f, 0.3f, 0.0f };
+				}
+			}
+			else
+			{
+				bodyDef.type = b3_dynamicBody;
+				bool fixed = Scene_Chance( scene, 0.25f );
+				bodyDef.motionLocks.angularX = fixed;
+				bodyDef.motionLocks.angularY = fixed;
+				bodyDef.motionLocks.angularZ = fixed;
+				bodyDef.motionLocks.linearZ = Scene_Chance( scene, 0.05f );
+			}
+
+			b3BodyId body = Scene_AddBody( scene, &bodyDef );
+			b3CreateHullShape( body, &shapeDef, &box.base );
+
+			if ( i > 0 )
+			{
+				Scene_AddMixedJoint( scene, scene->bodies[index - 1], body, (b3Vec3){ 0.0f, -0.5f, 0.0f },
+									 (b3Vec3){ 0.0f, 0.5f, 0.0f } );
+			}
+
+			if ( k > 0 && i > 0 && Scene_Chance( scene, 0.6f ) )
+			{
+				Scene_AddMixedJoint( scene, scene->bodies[index - n], body, (b3Vec3){ 0.5f, 0.0f, 0.0f },
+									 (b3Vec3){ -0.5f, 0.0f, 0.0f } );
+			}
+
+			index += 1;
+		}
+	}
+}
+
+// Turns options on and off so a joint can carry impulses from a part that no longer runs
+static void Scene_StepJointMix( Scene* scene, int stepIndex )
+{
+	if ( stepIndex % 40 != 20 )
+	{
+		return;
+	}
+
+	for ( int i = 0; i < scene->bodyCount; ++i )
+	{
+		if ( i % SCENE_MIX_GRID_COUNT != 0 && Scene_Chance( scene, 0.3f ) )
+		{
+			b3MotionLocks locks = { 0 };
+			bool fixed = Scene_Chance( scene, 0.5f );
+			locks.angularX = fixed;
+			locks.angularY = fixed;
+			locks.angularZ = fixed;
+			b3Body_SetMotionLocks( scene->bodies[i], locks );
+		}
+	}
+
+	for ( int i = 0; i < scene->mixedJointCount; ++i )
+	{
+		if ( Scene_Chance( scene, 0.3f ) == false )
+		{
+			continue;
+		}
+
+		b3JointId jointId = scene->mixedJoints[i];
+		bool spring = Scene_Chance( scene, 0.4f );
+		bool motor = Scene_Chance( scene, 0.4f );
+		bool limit = Scene_Chance( scene, 0.4f );
+		if ( b3Joint_GetType( jointId ) == b3_revoluteJoint )
+		{
+			b3RevoluteJoint_EnableSpring( jointId, spring );
+			b3RevoluteJoint_EnableMotor( jointId, motor );
+			b3RevoluteJoint_EnableLimit( jointId, limit );
+		}
+		else
+		{
+			b3SphericalJoint_EnableSpring( jointId, spring );
+			b3SphericalJoint_EnableMotor( jointId, motor );
+			b3SphericalJoint_EnableTwistLimit( jointId, limit );
+			b3SphericalJoint_EnableConeLimit( jointId, limit );
+		}
+	}
+}
+
 static const float s_rainGridSize = 15.0f;
 
 // shared/benchmarks.c CreateRain on a 5 x 5 grid (release: 10 x 10)
@@ -2333,6 +2508,10 @@ bool Scene_Create( Scene* scene, const char* name, int workerCount )
 	{
 		CreateJointGrid( scene );
 	}
+	else if ( strcmp( name, "joint_mix" ) == 0 )
+	{
+		CreateJointMix( scene );
+	}
 	else if ( strcmp( name, "rain" ) == 0 )
 	{
 		CreateRain( scene );
@@ -2368,6 +2547,10 @@ void Scene_Step( Scene* scene, int stepIndex )
 	else if ( strcmp( scene->name, "queries" ) == 0 )
 	{
 		Scene_StepQueries( scene, stepIndex, timeStep );
+	}
+	else if ( strcmp( scene->name, "joint_mix" ) == 0 )
+	{
+		Scene_StepJointMix( scene, stepIndex );
 	}
 	else if ( strcmp( scene->name, "rain" ) == 0 )
 	{

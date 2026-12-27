@@ -18,6 +18,7 @@ enum
 	SCENE_SUBSTEP_COUNT = 4,
 	SCENE_QUERY_MOVER_COUNT = 8,
 	SCENE_RAIN_GRID_COUNT = 5,
+	SCENE_MIX_GRID_COUNT = 24,
 	SCENE_RAIN_GROUP_SIZE = 3,
 };
 
@@ -92,6 +93,10 @@ typedef struct Scene
 	int rainBodies[SCENE_RAIN_GRID_COUNT * SCENE_RAIN_GRID_COUNT];
 	int rainColumnCount;
 	int rainColumnIndex;
+
+	// Joint mix scene
+	b3JointId mixedJoints[2 * SCENE_MIX_GRID_COUNT * SCENE_MIX_GRID_COUNT];
+	int mixedJointCount;
 } Scene;
 
 int Scene_GetCount( void );

@@ -4,7 +4,7 @@
 // with performance.now and recording its b3Profile fields and state hash. Shared by node and the browser.
 
 export const SCENES = [ 'pyramid', 'large_pyramid', 'card_house', 'chains', 'capsule_mesh', 'heightfield', 'bullets',
-	'mover', 'many_bodies', 'plank_pile', 'mesh_drop', 'village', 'queries', 'joint_grid', 'rain' ];
+	'mover', 'many_bodies', 'plank_pile', 'mesh_drop', 'village', 'queries', 'joint_grid', 'rain', 'joint_mix' ];
 export const STAGES = [ 'step', 'pairs', 'collide', 'solve', 'solverSetup', 'constraints', 'prepareConstraints',
 	'integrateVelocities', 'warmStart', 'solveImpulses', 'integratePositions', 'relaxImpulses', 'restitution',
 	'storeImpulses', 'splitIslands', 'transforms', 'sensorHits', 'jointEvents', 'hitEvents', 'refit', 'bullets',

@@ -145,6 +145,7 @@ const SCENE_NAMES: StaticArray<string> = [
 	"bullets",
 	"joint_grid",
 	"rain",
+	"joint_mix",
 ];
 const QUERY_NAMES: StaticArray<string> = ["qRay", "qRayAll", "qShapeCast", "qOverlap", "qMover"];
 const STAGE_COUNT: i32 = 23;
