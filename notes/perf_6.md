@@ -8,22 +8,23 @@ github.com/Joseluk/bbox3d, so parts of the solver no longer mirror the C.
 
 ## Where it stands
 
-Script thread cycles per step, ours over native. One round per scene, so read differences under 3% as noise.
+Script thread cycles per step, ours over native. "Now" is the median of three rounds. Read differences
+under 3% as noise.
 
 | scene | before | now |
 |---|---|---|
-| joint_grid | 1.45 | 0.49 |
-| rain | 1.13 | 0.67 |
-| chains | 1.16 | 0.73 |
+| joint_grid | 1.45 | 0.42 |
+| rain | 1.13 | 0.58 |
+| chains | 1.16 | 0.74 |
 | plank_pile | 0.97 | 0.94 |
-| village | 1.11 | 0.96 |
-| large_pyramid | 1.09 | 0.97 |
-| capsule_mesh | 1.11 | 1.01 |
-| card_house | 1.15 | 1.02 |
-| mesh_drop | 1.15 | 1.03 |
-| many_bodies | 1.04 | 1.04 |
+| village | 1.11 | 1.00 |
+| large_pyramid | 1.09 | 0.92 |
+| capsule_mesh | 1.11 | 0.98 |
+| card_house | 1.15 | 1.03 |
+| mesh_drop | 1.15 | 0.85 |
+| many_bodies | 1.04 | 0.95 |
 | heightfield | 1.14 | 1.06 |
-| bullets | 1.30 | 1.32 |
+| bullets | 1.30 | 1.25 |
 
 "Before" is bd5f57f for joint_grid, rain, plank_pile, large_pyramid and card_house, and f913235, which already had
 the first three changes below, for the rest.
@@ -42,6 +43,16 @@ the first three changes below, for the rest.
   next substep's warm start and solve. Joints with a force or torque threshold, the overflow color and the other
   joint types stay scalar.
 
+- A contact group whose contacts were all recycled keeps its lanes from the last step (`flags` and `contactIds` on
+  `b3ContactConstraintW4`). Prepare then reads no contact points, only the bodies and the group. Store impulses writes
+  the recycled separations back. `World.collideIndex` counts collide passes, so a group from an older pass reloads.
+- Store impulses reads only the group. It writes the contacts' manifolds and no longer loads their point counts.
+- Tree nodes are 32 bytes as in C, height and shape index sharing a field, and pairs are found with vector overlap tests.
+- `lib/pair_set.as` replaces the pair hash set. Each shape has a 128 byte row of its lesser partners. The hash set holds
+  compound children and what a full row has no room for.
+- Plain ball joints are prepared four at a time from their bodies. Nothing outside the solver reads what the scalar
+  prepare leaves in them.
+
 ## Tried and dropped
 
 - Caching each contact point's Jacobian: push and relax got 8 to 10% faster, prepare, warm start and store got slower.
@@ -50,8 +61,9 @@ the first three changes below, for the rest.
 
 ## What is left
 
-- Prepare is 1.4 to 2.2 times native, the largest gap. Keeping contact groups from one step to the next is the fix.
-  Joints still run the scalar prepare before their group is filled.
-- Pairs is 1.16 to 1.27 times native.
-- Collide on meshes is 1.08 to 1.19 times native.
-- Store impulses is 1.13 to 1.47 times native.
+- Store impulses is 1.6 to 1.7 times native on large_pyramid and many_bodies. It now takes the cache misses on the
+  contacts' points that prepare used to.
+- Groups keep their place only while the colors before them keep their size. Village keeps 9% of its groups where 37%
+  are fully recycled, mesh_drop none of 32%. Prepare is under 3% of the step there in the timed windows.
+- Joints with limits, springs or motors, and hinges, still run the scalar prepare first: 2.3 times native on rain.
+- Collide on meshes and compounds is 1.06 to 1.14 times native.
