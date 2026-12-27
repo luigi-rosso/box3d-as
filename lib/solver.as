@@ -65,6 +65,14 @@ import {
 import { b3IntegrateRotation, b3ModifiedCross } from "./math_internal";
 import { b3StoreRow } from "./simd";
 import { b3FinalizeMotion4, b3IntegratePositions4, b3IntegrateVelocities4 } from "./integrate_wide";
+import {
+	B3_JOINT_GROUP,
+	b3JointGroup,
+	b3PrepareJointGroup,
+	b3SolveJointGroup,
+	b3StoreJointGroups,
+	b3WarmStartJointGroup,
+} from "./joint_wide";
 import { b3FarthestPointOnAABB } from "./aabb";
 import {
 	B3_GRAPH_COLOR_COUNT,
@@ -339,6 +347,7 @@ const b3_emptyWideManifolds = new StaticArray<b3ContactManifoldWide>(0);
 const b3_emptyWidePrepareSpans = new StaticArray<b3WidePrepareSpan>(0);
 const b3_emptyContactPrepareSpans = new StaticArray<b3ContactPrepareSpan>(0);
 const b3_emptyMeshPrepareSpans = new StaticArray<b3MeshPrepareSpan>(0);
+const b3_emptyJointGroups = new StaticArray<b3JointGroup>(0);
 const b3_emptyJointPrepareSpans = new StaticArray<b3JointPrepareSpan>(0);
 const b3_emptyStages = new StaticArray<b3SolverStage>(0);
 const b3_emptyManifoldConstraints = new StaticArray<b3ManifoldConstraint>(0);
@@ -411,6 +420,9 @@ export class b3StepContext {
 	wideMeshManifoldStarts: Int32Array = b3_emptyStarts;
 	meshPrepareSpans: StaticArray<b3MeshPrepareSpan> = b3_emptyMeshPrepareSpans;
 	jointPrepareSpans: StaticArray<b3JointPrepareSpan> = b3_emptyJointPrepareSpans;
+	// Spans and blocks count joints in these groups
+	jointGroups: StaticArray<b3JointGroup> = b3_emptyJointGroups;
+	jointGroupCount: i32 = 0;
 
 	activeColorCount: i32 = 0;
 	workerCount: i32 = 0;
@@ -810,6 +822,10 @@ function b3IntegratePositionsTask(block: b3SolverBlock, context: b3StepContext):
 	b3IntegratePositionsRange(i, endIndex, context);
 }
 
+@inline function b3JointGroupAddress(context: b3StepContext, index: i32): usize {
+	return changetype<usize>(context.jointGroups) + <usize>index * sizeof<b3JointGroup>();
+}
+
 function b3PrepareJointsTask(block: b3SolverBlock, context: b3StepContext): void {
 	let spans = context.jointPrepareSpans;
 
@@ -830,9 +846,19 @@ function b3PrepareJointsTask(block: b3SolverBlock, context: b3StepContext): void
 
 		// Loop over color
 		for (; index < colorEndIndex; ++index) {
-			B3_ASSERT(0 <= index - colorStart && index - colorStart < spans[colorIndex].count);
-			let joint = joints[index - colorStart];
-			b3PrepareJoint(joint, context);
+			let start = (index - colorStart) * B3_JOINT_GROUP;
+			let end = b3MinInt(start + B3_JOINT_GROUP, joints.length);
+			for (let i = start; i < end; ++i) {
+				b3PrepareJoint(joints[i], context);
+			}
+
+			let wide = false;
+			if (ASC_FEATURE_SIMD) {
+				if (end - start == B3_JOINT_GROUP) {
+					wide = b3PrepareJointGroup<v128>(b3JointGroupAddress(context, index), joints, start, context);
+				}
+			}
+			context.jointGroups[index].wide = wide;
 		}
 
 		// Advance to next color
@@ -844,10 +870,20 @@ function b3WarmStartJointsTask(block: b3SolverBlock, context: b3StepContext): vo
 	let color = context.graph.colors[block.colorIndex];
 	let joints = color.jointSims;
 
-	let endIndex = block.startIndex + <i32>block.count;
-	for (let i = block.startIndex; i < endIndex; ++i) {
-		let joint = joints[i];
-		b3WarmStartJoint(joint, context);
+	let endGroup = block.startIndex + <i32>block.count;
+	for (let g = block.startIndex; g < endGroup; ++g) {
+		if (ASC_FEATURE_SIMD) {
+			let index = color.jointGroupStart + g;
+			if (context.jointGroups[index].wide) {
+				b3WarmStartJointGroup<v128>(b3JointGroupAddress(context, index));
+				continue;
+			}
+		}
+
+		let endIndex = b3MinInt((g + 1) * B3_JOINT_GROUP, joints.length);
+		for (let i = g * B3_JOINT_GROUP; i < endIndex; ++i) {
+			b3WarmStartJoint(joints[i], context);
+		}
 	}
 }
 
@@ -855,28 +891,37 @@ function b3SolveJointsTask(block: b3SolverBlock, context: b3StepContext, useBias
 	let color = context.graph.colors[block.colorIndex];
 	let joints = color.jointSims;
 
-	B3_ASSERT(0 <= block.startIndex && block.startIndex + <i32>block.count <= color.jointSims.length);
-
 	let jointStateBitSet = context.world.taskContexts[workerIndex].jointStateBitSet;
 
-	let endIndex = block.startIndex + <i32>block.count;
-	for (let i = block.startIndex; i < endIndex; ++i) {
-		let joint = joints[i];
-		b3SolveJoint(joint, context, useBias);
+	let endGroup = block.startIndex + <i32>block.count;
+	for (let g = block.startIndex; g < endGroup; ++g) {
+		if (ASC_FEATURE_SIMD) {
+			let index = color.jointGroupStart + g;
+			if (context.jointGroups[index].wide) {
+				b3SolveJointGroup<v128>(b3JointGroupAddress(context, index), useBias);
+				continue;
+			}
+		}
 
-		if (
-			useBias &&
-			(joint.forceThreshold < FLT_MAX || joint.torqueThreshold < FLT_MAX) &&
-			b3GetBit(jointStateBitSet, <u32>joint.jointId) == false
-		) {
-			// force, torque
-			let reaction: FixedArray<f32, 2>;
-			b3GetJointReaction(context.world, joint, context.inv_h, reaction[0], reaction[1]);
+		let endIndex = b3MinInt((g + 1) * B3_JOINT_GROUP, joints.length);
+		for (let i = g * B3_JOINT_GROUP; i < endIndex; ++i) {
+			let joint = joints[i];
+			b3SolveJoint(joint, context, useBias);
 
-			// Check thresholds. A zero threshold means all awake joints get reported.
-			if (reaction[0] >= joint.forceThreshold || reaction[1] >= joint.torqueThreshold) {
-				// Flag this joint for processing.
-				b3SetBit(jointStateBitSet, <u32>joint.jointId);
+			if (
+				useBias &&
+				(joint.forceThreshold < FLT_MAX || joint.torqueThreshold < FLT_MAX) &&
+				b3GetBit(jointStateBitSet, <u32>joint.jointId) == false
+			) {
+				// force, torque
+				let reaction: FixedArray<f32, 2>;
+				b3GetJointReaction(context.world, joint, context.inv_h, reaction[0], reaction[1]);
+
+				// Check thresholds. A zero threshold means all awake joints get reported.
+				if (reaction[0] >= joint.forceThreshold || reaction[1] >= joint.torqueThreshold) {
+					// Flag this joint for processing.
+					b3SetBit(jointStateBitSet, <u32>joint.jointId);
+				}
 			}
 		}
 	}
@@ -2078,6 +2123,7 @@ export function b3SolverWorker(context: b3StepContext, workerIndex: i32, part: P
 
 		// Store impulses
 		b3StoreImpulses_Overflow(context);
+		b3StoreJointGroups(context.jointGroups, context.jointGroupCount);
 
 		syncBits = b3SyncBits(convexSyncIndex, stageIndex);
 		B3_ASSERT(stages[stageIndex].type == b3_stageStoreWideImpulses);
@@ -2173,7 +2219,7 @@ class b3SolverScratch {
 	colorWideContactCounts: StaticArray<i32> = new StaticArray<i32>(B3_GRAPH_COLOR_COUNT);
 	colorMeshContactCounts: StaticArray<i32> = new StaticArray<i32>(B3_GRAPH_COLOR_COUNT);
 	colorMeshGroupCounts: StaticArray<i32> = new StaticArray<i32>(B3_GRAPH_COLOR_COUNT);
-	colorJointCounts: StaticArray<i32> = new StaticArray<i32>(B3_GRAPH_COLOR_COUNT);
+	colorJointGroupCounts: StaticArray<i32> = new StaticArray<i32>(B3_GRAPH_COLOR_COUNT);
 	graphWideContactDims: StaticArray<b3BlockDim> = new StaticArray<b3BlockDim>(B3_GRAPH_COLOR_COUNT);
 	graphMeshContactDims: StaticArray<b3BlockDim> = new StaticArray<b3BlockDim>(B3_GRAPH_COLOR_COUNT);
 	graphJointDims: StaticArray<b3BlockDim> = new StaticArray<b3BlockDim>(B3_GRAPH_COLOR_COUNT);
@@ -2196,6 +2242,7 @@ class b3SolverScratch {
 	convexBlocks: StaticArray<b3SyncBlock> = b3_emptySyncBlocks;
 	meshBlocks: StaticArray<b3SyncBlock> = b3_emptySyncBlocks;
 	jointBlocks: StaticArray<b3SyncBlock> = b3_emptySyncBlocks;
+	jointGroups: StaticArray<b3JointGroup> = b3_emptyJointGroups;
 	graphColorBlocks: StaticArray<StaticArray<b3SyncBlock>> = new StaticArray<StaticArray<b3SyncBlock>>(B3_GRAPH_COLOR_COUNT);
 	workerContexts: StaticArray<b3WorkerContext> = new StaticArray<b3WorkerContext>(0);
 	workerNames: StaticArray<string> = new StaticArray<string>(0);
@@ -2264,6 +2311,10 @@ function b3ReserveInt32Array(a: Int32Array, count: i32): Int32Array {
 
 function b3ReserveSyncBlocks(a: StaticArray<b3SyncBlock>, count: i32): StaticArray<b3SyncBlock> {
 	return a.length >= count ? a : new StaticArray<b3SyncBlock>(b3GrowCapacity(count));
+}
+
+function b3ReserveJointGroups(a: StaticArray<b3JointGroup>, count: i32): StaticArray<b3JointGroup> {
+	return a.length >= count ? a : new StaticArray<b3JointGroup>(b3GrowCapacity(count));
 }
 
 function b3ReserveWideConstraints(
@@ -2359,7 +2410,7 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		let bodyDim = b3ComputeBlockCount(awakeBodyCount, minBodiesPerBlock, maxBlockCount);
 
 		const minContactsPerBlock = 4;
-		const minJointsPerBlock = 4;
+		const minJointGroupsPerBlock = 1;
 
 		// Configure blocks for tasks parallel-for each active graph color
 		// The blocks are a mix of convex contact, mesh contact, and joint blocks
@@ -2367,7 +2418,7 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		let colorWideContactCounts = scratch.colorWideContactCounts;
 		let colorMeshContactCounts = scratch.colorMeshContactCounts;
 		let colorMeshGroupCounts = scratch.colorMeshGroupCounts;
-		let colorJointCounts = scratch.colorJointCounts;
+		let colorJointGroupCounts = scratch.colorJointGroupCounts;
 		let graphWideContactDims = scratch.graphWideContactDims;
 		let graphMeshContactDims = scratch.graphMeshContactDims;
 		let graphJointDims = scratch.graphJointDims;
@@ -2377,7 +2428,7 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		let wideContactCount = 0;
 		let meshContactCount = 0;
 		let meshGroupCount = 0;
-		let jointCount = 0;
+		let jointGroupCount = 0;
 		let c = 0;
 		for (let i = 0; i < B3_GRAPH_COLOR_COUNT - 1; ++i) {
 			let color = colors[i];
@@ -2403,13 +2454,14 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 			colorMeshGroupCounts[c] = colorMeshGroupCount;
 			meshGroupCount += colorMeshGroupCount;
 
-			colorJointCounts[c] = colorJointCount;
-			jointCount += colorJointCount;
+			let colorJointGroupCount = (colorJointCount + B3_JOINT_GROUP - 1) / B3_JOINT_GROUP;
+			colorJointGroupCounts[c] = colorJointGroupCount;
+			jointGroupCount += colorJointGroupCount;
 
 			// Solver block dimensions
 			graphWideContactDims[c] = b3ComputeBlockCount(colorWideConstraintCount, minContactsPerBlock, maxBlockCount);
 			graphMeshContactDims[c] = b3ComputeBlockCount(colorMeshGroupCount, minContactsPerBlock, maxBlockCount);
-			graphJointDims[c] = b3ComputeBlockCount(colorJointCount, minJointsPerBlock, maxBlockCount);
+			graphJointDims[c] = b3ComputeBlockCount(colorJointGroupCount, minJointGroupsPerBlock, maxBlockCount);
 			graphBlockCount += graphWideContactDims[c].count + graphMeshContactDims[c].count + graphJointDims[c].count;
 
 			c += 1;
@@ -2421,7 +2473,7 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		// a small span array, so blocks do not need to honor color boundaries here.
 		let convexPrepareDim = b3ComputeBlockCount(wideContactCount, minContactsPerBlock, maxBlockCount);
 		let meshPrepareDim = b3ComputeBlockCount(meshGroupCount, minContactsPerBlock, maxBlockCount);
-		let jointPrepareDim = b3ComputeBlockCount(jointCount, minJointsPerBlock, maxBlockCount);
+		let jointPrepareDim = b3ComputeBlockCount(jointGroupCount, minJointGroupsPerBlock, maxBlockCount);
 
 		// C's interleaved stream is split into parallel constraint and manifold arrays.
 		scratch.wideConstraints = b3ReserveWideConstraints(scratch.wideConstraints, wideContactCount);
@@ -2524,6 +2576,7 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		let widePrepareSpans = scratch.widePrepareSpans;
 		let meshPrepareSpans = scratch.meshPrepareSpans;
 		let jointPrepareSpans = scratch.jointPrepareSpans;
+		scratch.jointGroups = b3ReserveJointGroups(scratch.jointGroups, jointGroupCount);
 
 		// Distribute transient constraints to each graph color and prepare spans
 		{
@@ -2573,8 +2626,9 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 					contactBase += colorContactCount;
 				}
 
-				b3SetJointPrepareSpan(jointPrepareSpans[i], jointBase, color.jointSims.length, color.jointSims);
-				jointBase += color.jointSims.length;
+				b3SetJointPrepareSpan(jointPrepareSpans[i], jointBase, colorJointGroupCounts[i], color.jointSims);
+				color.jointGroupStart = jointBase;
+				jointBase += colorJointGroupCounts[i];
 			}
 
 			// Sentinels
@@ -2585,8 +2639,8 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 			B3_ASSERT(contactBase == meshContactCount);
 			B3_ASSERT(meshGroupBase == meshGroupCount);
 
-			b3SetJointPrepareSpan(jointPrepareSpans[activeColorCount], jointCount, 0, b3_sentinelJointSims);
-			B3_ASSERT(jointBase == jointCount);
+			b3SetJointPrepareSpan(jointPrepareSpans[activeColorCount], jointGroupCount, 0, b3_sentinelJointSims);
+			B3_ASSERT(jointBase == jointGroupCount);
 		}
 
 		//// Special span for overflow to allow for function re-use
@@ -2659,7 +2713,7 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		// The task walks spans to decode flat slot indices back to per-color arrays.
 		b3InitBlocks(convexBlocks, 0, convexPrepareDim, wideContactCount, <u8>b3_wideContactBlock, <u8>UINT8_MAX);
 		b3InitBlocks(meshBlocks, 0, meshPrepareDim, meshGroupCount, <u8>b3_contactBlock, <u8>UINT8_MAX);
-		b3InitBlocks(jointBlocks, 0, jointPrepareDim, jointCount, <u8>b3_jointBlock, <u8>UINT8_MAX);
+		b3InitBlocks(jointBlocks, 0, jointPrepareDim, jointGroupCount, <u8>b3_jointBlock, <u8>UINT8_MAX);
 
 		// Prepare graph work blocks. Each color gets joint blocks followed by contact blocks.
 		// C slices one graph block buffer per color; here each color owns its blocks.
@@ -2673,7 +2727,7 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 
 			let colorIndex = <u8>activeColorIndices[i];
 			let offset = 0;
-			b3InitBlocks(colorBlocks, offset, graphJointDims[i], colorJointCounts[i], <u8>b3_graphJointBlock, colorIndex);
+			b3InitBlocks(colorBlocks, offset, graphJointDims[i], colorJointGroupCounts[i], <u8>b3_graphJointBlock, colorIndex);
 			offset += graphJointDims[i].count;
 
 			b3InitBlocks(
@@ -2775,6 +2829,8 @@ export function b3Solve(world: b3World, stepContext: b3StepContext): void {
 		stepContext.wideMeshManifoldStarts = meshManifoldStarts;
 		stepContext.meshPrepareSpans = meshPrepareSpans;
 		stepContext.jointPrepareSpans = jointPrepareSpans;
+		stepContext.jointGroups = scratch.jointGroups;
+		stepContext.jointGroupCount = jointGroupCount;
 		b3AtomicStoreU32(b3StepAtomic(stepContext, SC_SYNCBITS), 0);
 		b3AtomicStoreInt(b3StepAtomic(stepContext, SC_MAINCLAIMED), 0);
 		b3AtomicStoreInt(b3StepAtomic(stepContext, SC_SLEEPINGWORKERS), 0);

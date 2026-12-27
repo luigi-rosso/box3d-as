@@ -44,7 +44,7 @@ import { b3JointId, b3_sphericalJoint } from "./types";
 import { b3GetBodyTransform, b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } from "./body";
 import { b3GetWorld, b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim, b3SphericalJointSim, b3SolvePointConstraint } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3SphericalJoint, b3SphericalJointSim, b3SolvePointConstraint } from "./joint";
 
 export function b3SphericalJoint_EnableConeLimit(jointId: b3JointId, enableLimit: bool): void {
 	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
@@ -354,6 +354,13 @@ export function b3PrepareSphericalJoint(base: b3JointSim, context: b3StepContext
 	}
 }
 
+@inline
+export function b3SphericalAngularImpulse(joint: ref b3SphericalJoint): b3Vec3 {
+	let impulse = b3Add(joint.springImpulse, joint.motorImpulse);
+	impulse = b3MulSub(impulse, joint.swingImpulse, joint.swingAxis);
+	return b3MulAdd(impulse, joint.lowerTwistImpulse - joint.upperTwistImpulse, joint.twistJacobian);
+}
+
 @noinline
 export function b3WarmStartSphericalJoint(base: b3JointSim, context: b3StepContext): void {
 	if (B3_ASSERT_ENABLED) B3_ASSERT(base.type == b3_sphericalJoint);
@@ -379,9 +386,7 @@ export function b3WarmStartSphericalJoint(base: b3JointSim, context: b3StepConte
 	let rA = b3RotateVector(stateA.deltaRotation, joint.frameA.p);
 	let rB = b3RotateVector(stateB.deltaRotation, joint.frameB.p);
 
-	let angularImpulse = b3Add(joint.springImpulse, joint.motorImpulse);
-	angularImpulse = b3MulSub(angularImpulse, joint.swingImpulse, joint.swingAxis);
-	angularImpulse = b3MulAdd(angularImpulse, joint.lowerTwistImpulse - joint.upperTwistImpulse, joint.twistJacobian);
+	let angularImpulse = b3SphericalAngularImpulse(joint);
 
 	vA = b3MulSub(vA, mA, joint.linearImpulse);
 	wA = b3Sub(wA, b3MulMV(iA, b3Add(b3Cross(rA, joint.linearImpulse), angularImpulse)));

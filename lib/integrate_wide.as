@@ -7,7 +7,7 @@ import { FLT_MIN } from "./core";
 import { B3_GYROSCOPIC_ITERATIONS } from "./constants";
 import { b3BodySim, b3BodyState, b3_allLocks, b3_enableGyroscopicTorque } from "./body";
 import { b3Transform, b3Vec3 } from "./math_functions";
-import { b3ColumnsL, b3TransposeL } from "./simd";
+import { Vec3V, gather, scatter, add, sub, mul, dot3, dot, cross, mulAdd, mulSub, rotate } from "./vec3_wide";
 
 const FS_W = offsetof<b3BodyState>("angularVelocity");
 const FS_DP = offsetof<b3BodyState>("deltaPosition");
@@ -25,69 +25,6 @@ const FSIM_INVINERTIAWORLD = offsetof<b3BodySim>("invInertiaWorld");
 
 const STATE = sizeof<b3BodyState>();
 const SIM = sizeof<b3BodySim>();
-
-struct Vec3V<T> {
-	x: T;
-	y: T;
-	z: T;
-	constructor(x: T, y: T, z: T) {
-		this.x = x;
-		this.y = y;
-		this.z = z;
-	}
-}
-
-// The 16 bytes at p in each of four records, stride apart, as columns
-@inline function gather<T>(p: usize, stride: usize): b3ColumnsL<T> {
-	return b3TransposeL<T>(v128.load(p), v128.load(p + stride), v128.load(p + 2 * stride), v128.load(p + 3 * stride));
-}
-
-@inline function scatter<T>(p: usize, stride: usize, c0: T, c1: T, c2: T, c3: T): void {
-	let r = b3TransposeL<T>(c0, c1, c2, c3);
-	v128.store(p, r.c0);
-	v128.store(p + stride, r.c1);
-	v128.store(p + 2 * stride, r.c2);
-	v128.store(p + 3 * stride, r.c3);
-}
-
-@inline function add<T>(a: T, b: T): T {
-	return f32x4.add(a, b);
-}
-
-@inline function sub<T>(a: T, b: T): T {
-	return f32x4.sub(a, b);
-}
-
-@inline function mul<T>(a: T, b: T): T {
-	return f32x4.mul(a, b);
-}
-
-// a * x + b * y + c * z
-@inline function dot3<T>(a: T, x: T, b: T, y: T, c: T, z: T): T {
-	return add(add(mul(a, x), mul(b, y)), mul(c, z));
-}
-
-@inline function dot<T>(a: Vec3V<T>, b: Vec3V<T>): T {
-	return dot3(a.x, b.x, a.y, b.y, a.z, b.z);
-}
-
-@inline function cross<T>(a: Vec3V<T>, b: Vec3V<T>): Vec3V<T> {
-	return Vec3V<T>(
-		sub(mul(a.y, b.z), mul(a.z, b.y)),
-		sub(mul(a.z, b.x), mul(a.x, b.z)),
-		sub(mul(a.x, b.y), mul(a.y, b.x))
-	);
-}
-
-// a + s * b
-@inline function mulAdd<T>(a: Vec3V<T>, s: T, b: Vec3V<T>): Vec3V<T> {
-	return Vec3V<T>(add(a.x, mul(s, b.x)), add(a.y, mul(s, b.y)), add(a.z, mul(s, b.z)));
-}
-
-// a - s * b
-@inline function mulSub<T>(a: Vec3V<T>, s: T, b: Vec3V<T>): Vec3V<T> {
-	return Vec3V<T>(sub(a.x, mul(s, b.x)), sub(a.y, mul(s, b.y)), sub(a.z, mul(s, b.z)));
-}
 
 // Four bodies from the state and sim pointers
 export function b3IntegrateVelocities4<T>(state: usize, sim: usize, h: f32, gravity: b3Vec3): void {
@@ -269,11 +206,6 @@ export function b3IntegratePositions4<T>(state: usize, h: f32, maxLinearSquared:
 
 @inline function abs<T>(a: Vec3V<T>): Vec3V<T> {
 	return Vec3V<T>(f32x4.abs(a.x), f32x4.abs(a.y), f32x4.abs(a.z));
-}
-
-// The columns times (x, y, z)
-@inline function rotate<T>(cX: Vec3V<T>, cY: Vec3V<T>, cZ: Vec3V<T>, x: T, y: T, z: T): Vec3V<T> {
-	return Vec3V<T>(dot3(cX.x, x, cY.x, y, cZ.x, z), dot3(cX.y, x, cY.y, y, cZ.y, z), dot3(cX.z, x, cY.z, y, cZ.z, z));
 }
 
 // b3FinalizeMotion of lib/solver.as for four bodies

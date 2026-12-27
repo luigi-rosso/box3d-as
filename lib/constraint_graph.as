@@ -60,6 +60,9 @@ export class b3GraphColor {
 	// cache friendly arrays
 	jointSims: Array<b3JointSim> = new Array<b3JointSim>();
 
+	// This color's first group in the step context's joint groups
+	jointGroupStart: i32 = 0;
+
 	convexContacts: Array<i32> = new Array<i32>();
 	contacts: Array<b3ContactSpec> = new Array<b3ContactSpec>();
 
