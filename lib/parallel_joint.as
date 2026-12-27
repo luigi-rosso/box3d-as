@@ -29,43 +29,44 @@ import { b3JointId, b3_parallelJoint } from "./types";
 import { b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateAngularVelocity } from "./body";
 import { b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3ParallelJointSim } from "./joint";
 
 export function b3ParallelJoint_SetSpringHertz(jointId: b3JointId, hertz: f32): void {
 	B3_ASSERT(b3IsValidFloat(hertz) && hertz >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+	let base = changetype<b3ParallelJointSim>(b3GetJointSimCheckType(jointId, b3_parallelJoint));
 	base.parallelJoint.hertz = hertz;
 }
 
 export function b3ParallelJoint_GetSpringHertz(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+	let base = changetype<b3ParallelJointSim>(b3GetJointSimCheckType(jointId, b3_parallelJoint));
 	return base.parallelJoint.hertz;
 }
 
 export function b3ParallelJoint_SetSpringDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
 	B3_ASSERT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+	let base = changetype<b3ParallelJointSim>(b3GetJointSimCheckType(jointId, b3_parallelJoint));
 	base.parallelJoint.dampingRatio = dampingRatio;
 }
 
 export function b3ParallelJoint_GetSpringDampingRatio(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+	let base = changetype<b3ParallelJointSim>(b3GetJointSimCheckType(jointId, b3_parallelJoint));
 	return base.parallelJoint.dampingRatio;
 }
 
 export function b3ParallelJoint_SetMaxTorque(jointId: b3JointId, maxForce: f32): void {
 	B3_ASSERT(b3IsValidFloat(maxForce) && maxForce >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+	let base = changetype<b3ParallelJointSim>(b3GetJointSimCheckType(jointId, b3_parallelJoint));
 	base.parallelJoint.maxTorque = maxForce;
 }
 
 export function b3ParallelJoint_GetMaxTorque(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_parallelJoint);
+	let base = changetype<b3ParallelJointSim>(b3GetJointSimCheckType(jointId, b3_parallelJoint));
 	return base.parallelJoint.maxTorque;
 }
 
 export function b3GetParallelJointTorque(world: b3World, base: b3JointSim): b3Vec3 {
-	ref joint = base.parallelJoint;
+	let parallelSim = changetype<b3ParallelJointSim>(base);
+	ref joint = parallelSim.parallelJoint;
 
 	let relQ = b3InvMulQuat(joint.quatA, joint.quatB);
 	joint.perpAxisX = b3MulSV(0.5, b3RotateVector(joint.quatA, b3Add(b3MulSV(relQ.s, b3Vec3_axisX), b3Cross(relQ.v, b3Vec3_axisX))));
@@ -103,7 +104,8 @@ export function b3PrepareParallelJoint(base: b3JointSim, context: b3StepContext)
 	let invInertiaSum = b3AddMM(base.invIA, base.invIB);
 	base.fixedRotation = b3Det(invInertiaSum) < 1000.0 * FLT_MIN;
 
-	ref joint = base.parallelJoint;
+	let parallelSim = changetype<b3ParallelJointSim>(base);
+	ref joint = parallelSim.parallelJoint;
 	joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
 	joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
@@ -133,7 +135,8 @@ export function b3WarmStartParallelJoint(base: b3JointSim, context: b3StepContex
 	let iA = base.invIA;
 	let iB = base.invIB;
 
-	ref joint = base.parallelJoint;
+	let parallelSim = changetype<b3ParallelJointSim>(base);
+	ref joint = parallelSim.parallelJoint;
 
 	// dummy state for static bodies
 	let states = context.states;
@@ -163,7 +166,8 @@ export function b3SolveParallelJoint(base: b3JointSim, context: b3StepContext): 
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.parallelJoint;
+	let parallelSim = changetype<b3ParallelJointSim>(base);
+	ref joint = parallelSim.parallelJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));

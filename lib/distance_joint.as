@@ -28,10 +28,10 @@ import { b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } f
 import { b3GetBodyTransform } from "./body";
 import { b3GetUnlockedWorld, b3GetWorld, b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3DistanceJointSim } from "./joint";
 
 export function b3DistanceJoint_SetLength(jointId: b3JointId, length: f32): void {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	ref joint = base.distanceJoint;
 
 	joint.length = b3ClampFloat(length, B3_LINEAR_SLOP(), B3_HUGE());
@@ -41,24 +41,24 @@ export function b3DistanceJoint_SetLength(jointId: b3JointId, length: f32): void
 }
 
 export function b3DistanceJoint_GetLength(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	ref joint = base.distanceJoint;
 	return joint.length;
 }
 
 export function b3DistanceJoint_EnableLimit(jointId: b3JointId, enableLimit: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	ref joint = base.distanceJoint;
 	joint.enableLimit = enableLimit;
 }
 
 export function b3DistanceJoint_IsLimitEnabled(jointId: b3JointId): bool {
-	let joint = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let joint = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	return joint.distanceJoint.enableLimit;
 }
 
 export function b3DistanceJoint_SetLengthRange(jointId: b3JointId, minLength: f32, maxLength: f32): void {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	ref joint = base.distanceJoint;
 
 	minLength = b3ClampFloat(minLength, B3_LINEAR_SLOP(), B3_HUGE());
@@ -71,19 +71,19 @@ export function b3DistanceJoint_SetLengthRange(jointId: b3JointId, minLength: f3
 }
 
 export function b3DistanceJoint_GetMinLength(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	ref joint = base.distanceJoint;
 	return joint.minLength;
 }
 
 export function b3DistanceJoint_GetMaxLength(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	ref joint = base.distanceJoint;
 	return joint.maxLength;
 }
 
 export function b3DistanceJoint_GetCurrentLength(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 
 	let w = b3GetUnlockedWorld(jointId.world0);
 	if (w == null) {
@@ -102,52 +102,52 @@ export function b3DistanceJoint_GetCurrentLength(jointId: b3JointId): f32 {
 }
 
 export function b3DistanceJoint_EnableSpring(jointId: b3JointId, enableSpring: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	base.distanceJoint.enableSpring = enableSpring;
 }
 
 export function b3DistanceJoint_IsSpringEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	return base.distanceJoint.enableSpring;
 }
 
 export function b3DistanceJoint_SetSpringForceRange(jointId: b3JointId, lowerForce: f32, upperForce: f32): void {
 	B3_ASSERT(lowerForce <= upperForce);
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	base.distanceJoint.lowerSpringForce = lowerForce;
 	base.distanceJoint.upperSpringForce = upperForce;
 }
 
 export function b3DistanceJoint_GetSpringForceRange(jointId: b3JointId, lowerForce: ref f32, upperForce: ref f32): void {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	lowerForce = base.distanceJoint.lowerSpringForce;
 	upperForce = base.distanceJoint.upperSpringForce;
 }
 
 export function b3DistanceJoint_SetSpringHertz(jointId: b3JointId, hertz: f32): void {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	base.distanceJoint.hertz = hertz;
 }
 
 export function b3DistanceJoint_SetSpringDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	base.distanceJoint.dampingRatio = dampingRatio;
 }
 
 export function b3DistanceJoint_GetSpringHertz(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	ref joint = base.distanceJoint;
 	return joint.hertz;
 }
 
 export function b3DistanceJoint_GetSpringDampingRatio(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	ref joint = base.distanceJoint;
 	return joint.dampingRatio;
 }
 
 export function b3DistanceJoint_EnableMotor(jointId: b3JointId, enableMotor: bool): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let joint = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	if (enableMotor != joint.distanceJoint.enableMotor) {
 		joint.distanceJoint.enableMotor = enableMotor;
 		joint.distanceJoint.motorImpulse = 0.0;
@@ -155,38 +155,39 @@ export function b3DistanceJoint_EnableMotor(jointId: b3JointId, enableMotor: boo
 }
 
 export function b3DistanceJoint_IsMotorEnabled(jointId: b3JointId): bool {
-	let joint = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let joint = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	return joint.distanceJoint.enableMotor;
 }
 
 export function b3DistanceJoint_SetMotorSpeed(jointId: b3JointId, motorSpeed: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let joint = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	joint.distanceJoint.motorSpeed = motorSpeed;
 }
 
 export function b3DistanceJoint_GetMotorSpeed(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let joint = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	return joint.distanceJoint.motorSpeed;
 }
 
 export function b3DistanceJoint_GetMotorForce(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let base = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	return world.inv_h * base.distanceJoint.motorImpulse;
 }
 
 export function b3DistanceJoint_SetMaxMotorForce(jointId: b3JointId, force: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let joint = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	joint.distanceJoint.maxMotorForce = force;
 }
 
 export function b3DistanceJoint_GetMaxMotorForce(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_distanceJoint);
+	let joint = changetype<b3DistanceJointSim>(b3GetJointSimCheckType(jointId, b3_distanceJoint));
 	return joint.distanceJoint.maxMotorForce;
 }
 
 export function b3GetDistanceJointForce(world: b3World, base: b3JointSim): b3Vec3 {
-	ref joint = base.distanceJoint;
+	let distanceSim = changetype<b3DistanceJointSim>(base);
+	ref joint = distanceSim.distanceJoint;
 
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
 	let transformB = b3GetBodyTransform(world, base.bodyIdB);
@@ -247,7 +248,8 @@ export function b3PrepareDistanceJoint(base: b3JointSim, context: b3StepContext)
 	base.invIA = iA;
 	base.invIB = iB;
 
-	ref joint = base.distanceJoint;
+	let distanceSim = changetype<b3DistanceJointSim>(base);
+	ref joint = distanceSim.distanceJoint;
 
 	joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
 	joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
@@ -288,7 +290,8 @@ export function b3WarmStartDistanceJoint(base: b3JointSim, context: b3StepContex
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.distanceJoint;
+	let distanceSim = changetype<b3DistanceJointSim>(base);
+	ref joint = distanceSim.distanceJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));
@@ -325,7 +328,8 @@ export function b3SolveDistanceJoint(base: b3JointSim, context: b3StepContext, u
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.distanceJoint;
+	let distanceSim = changetype<b3DistanceJointSim>(base);
+	ref joint = distanceSim.distanceJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));

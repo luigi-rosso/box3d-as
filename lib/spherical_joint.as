@@ -44,10 +44,10 @@ import { b3JointId, b3_sphericalJoint } from "./types";
 import { b3GetBodyTransform, b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } from "./body";
 import { b3GetWorld, b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim, b3SolvePointConstraint } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3SphericalJointSim, b3SolvePointConstraint } from "./joint";
 
 export function b3SphericalJoint_EnableConeLimit(jointId: b3JointId, enableLimit: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	if (enableLimit != base.sphericalJoint.enableConeLimit) {
 		base.sphericalJoint.swingImpulse = 0.0;
 	}
@@ -55,24 +55,24 @@ export function b3SphericalJoint_EnableConeLimit(jointId: b3JointId, enableLimit
 }
 
 export function b3SphericalJoint_IsConeLimitEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.enableConeLimit;
 }
 
 export function b3SphericalJoint_GetConeLimit(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.coneAngle;
 }
 
 export function b3SphericalJoint_SetConeLimit(jointId: b3JointId, angleRadians: f32): void {
 	B3_ASSERT(b3IsValidFloat(angleRadians) && 0 <= angleRadians && angleRadians <= 0.5 * B3_PI);
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	base.sphericalJoint.coneAngle = angleRadians;
 }
 
 export function b3SphericalJoint_GetConeAngle(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
 	let transformB = b3GetBodyTransform(world, base.bodyIdB);
 
@@ -90,7 +90,7 @@ export function b3SphericalJoint_GetConeAngle(jointId: b3JointId): f32 {
 }
 
 export function b3SphericalJoint_EnableTwistLimit(jointId: b3JointId, enableLimit: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	if (enableLimit != base.sphericalJoint.enableTwistLimit) {
 		base.sphericalJoint.lowerTwistImpulse = 0.0;
 		base.sphericalJoint.upperTwistImpulse = 0.0;
@@ -99,17 +99,17 @@ export function b3SphericalJoint_EnableTwistLimit(jointId: b3JointId, enableLimi
 }
 
 export function b3SphericalJoint_IsTwistLimitEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.enableTwistLimit;
 }
 
 export function b3SphericalJoint_GetLowerTwistLimit(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.lowerTwistAngle;
 }
 
 export function b3SphericalJoint_GetUpperTwistLimit(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.upperTwistAngle;
 }
 
@@ -119,14 +119,14 @@ export function b3SphericalJoint_SetTwistLimits(jointId: b3JointId, lowerLimitRa
 	let lowerAngle = b3MinFloat(lowerLimitRadians, upperLimitRadians);
 	let upperAngle = b3MaxFloat(lowerLimitRadians, upperLimitRadians);
 
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	base.sphericalJoint.lowerTwistAngle = b3ClampFloat(lowerAngle, -0.99 * B3_PI, 0.99 * B3_PI);
 	base.sphericalJoint.upperTwistAngle = b3ClampFloat(upperAngle, -0.99 * B3_PI, 0.99 * B3_PI);
 }
 
 export function b3SphericalJoint_GetTwistAngle(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
 	let transformB = b3GetBodyTransform(world, base.bodyIdB);
 
@@ -144,7 +144,7 @@ export function b3SphericalJoint_GetTwistAngle(jointId: b3JointId): f32 {
 }
 
 export function b3SphericalJoint_EnableSpring(jointId: b3JointId, enableSpring: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	if (enableSpring != base.sphericalJoint.enableSpring) {
 		base.sphericalJoint.springImpulse = b3Vec3_zero;
 	}
@@ -152,45 +152,45 @@ export function b3SphericalJoint_EnableSpring(jointId: b3JointId, enableSpring: 
 }
 
 export function b3SphericalJoint_IsSpringEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.enableSpring;
 }
 
 export function b3SphericalJoint_SetTargetRotation(jointId: b3JointId, targetRotation: b3Quat): void {
 	B3_ASSERT(b3IsValidQuat(targetRotation));
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	base.sphericalJoint.targetRotation = targetRotation;
 }
 
 export function b3SphericalJoint_GetTargetRotation(jointId: b3JointId): b3Quat {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.targetRotation;
 }
 
 export function b3SphericalJoint_SetSpringHertz(jointId: b3JointId, hertz: f32): void {
 	B3_ASSERT(b3IsValidFloat(hertz) && hertz >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	base.sphericalJoint.hertz = hertz;
 }
 
 export function b3SphericalJoint_GetSpringHertz(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.hertz;
 }
 
 export function b3SphericalJoint_SetSpringDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
 	B3_ASSERT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	base.sphericalJoint.dampingRatio = dampingRatio;
 }
 
 export function b3SphericalJoint_GetSpringDampingRatio(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.dampingRatio;
 }
 
 export function b3SphericalJoint_EnableMotor(jointId: b3JointId, enableMotor: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	if (enableMotor != base.sphericalJoint.enableMotor) {
 		base.sphericalJoint.motorImpulse = b3Vec3_zero;
 	}
@@ -198,40 +198,40 @@ export function b3SphericalJoint_EnableMotor(jointId: b3JointId, enableMotor: bo
 }
 
 export function b3SphericalJoint_IsMotorEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.enableMotor;
 }
 
 export function b3SphericalJoint_SetMotorVelocity(jointId: b3JointId, motorVelocity: b3Vec3): void {
 	B3_ASSERT(b3IsValidVec3(motorVelocity));
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	base.sphericalJoint.motorVelocity = motorVelocity;
 }
 
 export function b3SphericalJoint_GetMotorVelocity(jointId: b3JointId): b3Vec3 {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.motorVelocity;
 }
 
 export function b3SphericalJoint_SetMaxMotorTorque(jointId: b3JointId, maxForce: f32): void {
 	B3_ASSERT(b3IsValidFloat(maxForce) && maxForce >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	base.sphericalJoint.maxMotorTorque = maxForce;
 }
 
 export function b3SphericalJoint_GetMaxMotorTorque(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return base.sphericalJoint.maxMotorTorque;
 }
 
 export function b3SphericalJoint_GetMotorTorque(jointId: b3JointId): b3Vec3 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_sphericalJoint);
+	let base = changetype<b3SphericalJointSim>(b3GetJointSimCheckType(jointId, b3_sphericalJoint));
 	return b3MulSV(world.inv_h, base.sphericalJoint.motorImpulse);
 }
 
 export function b3GetSphericalJointForce(world: b3World, base: b3JointSim): b3Vec3 {
-	let force = b3MulSV(world.inv_h, base.sphericalJoint.linearImpulse);
+	let force = b3MulSV(world.inv_h, changetype<b3SphericalJointSim>(base).sphericalJoint.linearImpulse);
 	return force;
 }
 
@@ -246,7 +246,8 @@ export function b3GetSphericalJointTorque(world: b3World, base: b3JointSim): b3V
 	let twistAxis = b3RotateVector(qB, b3Vec3_axisZ);
 	let swingAxis = b3Normalize(b3Cross(coneAxis, twistAxis));
 
-	ref joint = base.sphericalJoint;
+	let sphericalSim = changetype<b3SphericalJointSim>(base);
+	ref joint = sphericalSim.sphericalJoint;
 	let impulse = b3Add(joint.springImpulse, joint.motorImpulse);
 	impulse = b3MulAdd(impulse, joint.lowerTwistImpulse - joint.upperTwistImpulse, twistAxis);
 	impulse = b3MulAdd(impulse, joint.swingImpulse, swingAxis);
@@ -295,7 +296,8 @@ export function b3PrepareSphericalJoint(base: b3JointSim, context: b3StepContext
 	let invInertiaSum = b3AddMM(base.invIA, base.invIB);
 	base.fixedRotation = b3Det(invInertiaSum) < 1000.0 * FLT_MIN;
 
-	ref joint = base.sphericalJoint;
+	let sphericalSim = changetype<b3SphericalJointSim>(base);
+	ref joint = sphericalSim.sphericalJoint;
 	joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
 	joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
@@ -361,7 +363,8 @@ export function b3WarmStartSphericalJoint(base: b3JointSim, context: b3StepConte
 	let iA = base.invIA;
 	let iB = base.invIB;
 
-	ref joint = base.sphericalJoint;
+	let sphericalSim = changetype<b3SphericalJointSim>(base);
+	ref joint = sphericalSim.sphericalJoint;
 
 	// dummy state for static bodies
 	let states = context.states;
@@ -403,7 +406,8 @@ export function b3SolveSphericalJoint(base: b3JointSim, context: b3StepContext, 
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.sphericalJoint;
+	let sphericalSim = changetype<b3SphericalJointSim>(base);
+	ref joint = sphericalSim.sphericalJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));

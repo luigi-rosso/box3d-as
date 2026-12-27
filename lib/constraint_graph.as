@@ -25,7 +25,7 @@ import {
 	b3ContactManifoldWide,
 	b3ManifoldConstraint,
 } from "./contact_solver";
-import { b3JointSim } from "./joint";
+import { b3JointSim, b3NewJointSim } from "./joint";
 
 // This holds constraints that cannot fit the graph color limit. This happens when a single dynamic body
 // is touching many other bodies.
@@ -325,7 +325,7 @@ export function b3CreateJointInGraph(world: b3World, jointId: i32): b3JointSim {
 
 	let colorIndex = b3AssignJointColor(graph, bodyIdA, bodyIdB, typeA, typeB);
 
-	let jointSim = new b3JointSim();
+	let jointSim = b3NewJointSim(world.joints[jointId].type);
 	graph.colors[colorIndex].jointSims.push(jointSim);
 
 	world.joints[jointId].colorIndex = colorIndex;

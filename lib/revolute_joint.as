@@ -38,7 +38,7 @@ import { b3JointId, b3_revoluteJoint } from "./types";
 import { b3GetBodyTransform, b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } from "./body";
 import { b3GetWorld, b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim, b3SolvePointConstraint } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3RevoluteJointSim, b3SolvePointConstraint } from "./joint";
 
 // Point-to-point linear constraint
 // C = pB - pA
@@ -69,7 +69,7 @@ import { b3GetJointSimCheckType, b3JointSim, b3SolvePointConstraint } from "./jo
 // K = invIA + invIB
 
 export function b3RevoluteJoint_EnableLimit(jointId: b3JointId, enableLimit: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	if (enableLimit != base.revoluteJoint.enableLimit) {
 		base.revoluteJoint.lowerImpulse = 0.0;
 		base.revoluteJoint.upperImpulse = 0.0;
@@ -78,17 +78,17 @@ export function b3RevoluteJoint_EnableLimit(jointId: b3JointId, enableLimit: boo
 }
 
 export function b3RevoluteJoint_IsLimitEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.enableLimit;
 }
 
 export function b3RevoluteJoint_GetLowerLimit(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.lowerAngle;
 }
 
 export function b3RevoluteJoint_GetUpperLimit(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.upperAngle;
 }
 
@@ -98,14 +98,14 @@ export function b3RevoluteJoint_SetLimits(jointId: b3JointId, lowerLimitRadians:
 	let lowerAngle = b3MinFloat(lowerLimitRadians, upperLimitRadians);
 	let upperAngle = b3MaxFloat(lowerLimitRadians, upperLimitRadians);
 
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	base.revoluteJoint.lowerAngle = b3ClampFloat(lowerAngle, -0.99 * B3_PI, 0.99 * B3_PI);
 	base.revoluteJoint.upperAngle = b3ClampFloat(upperAngle, -0.99 * B3_PI, 0.99 * B3_PI);
 }
 
 export function b3RevoluteJoint_GetAngle(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
 	let transformB = b3GetBodyTransform(world, base.bodyIdB);
 
@@ -123,7 +123,7 @@ export function b3RevoluteJoint_GetAngle(jointId: b3JointId): f32 {
 }
 
 export function b3RevoluteJoint_EnableSpring(jointId: b3JointId, enableSpring: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	if (enableSpring != base.revoluteJoint.enableSpring) {
 		base.revoluteJoint.springImpulse = 0.0;
 	}
@@ -131,45 +131,45 @@ export function b3RevoluteJoint_EnableSpring(jointId: b3JointId, enableSpring: b
 }
 
 export function b3RevoluteJoint_IsSpringEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.enableSpring;
 }
 
 export function b3RevoluteJoint_SetTargetAngle(jointId: b3JointId, targetRadians: f32): void {
 	B3_ASSERT(b3IsValidFloat(targetRadians) && -B3_PI <= targetRadians && targetRadians <= B3_PI);
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	base.revoluteJoint.targetAngle = targetRadians;
 }
 
 export function b3RevoluteJoint_GetTargetAngle(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.targetAngle;
 }
 
 export function b3RevoluteJoint_SetSpringHertz(jointId: b3JointId, hertz: f32): void {
 	B3_ASSERT(b3IsValidFloat(hertz) && hertz >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	base.revoluteJoint.hertz = hertz;
 }
 
 export function b3RevoluteJoint_GetSpringHertz(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.hertz;
 }
 
 export function b3RevoluteJoint_SetSpringDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
 	B3_ASSERT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	base.revoluteJoint.dampingRatio = dampingRatio;
 }
 
 export function b3RevoluteJoint_GetSpringDampingRatio(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.dampingRatio;
 }
 
 export function b3RevoluteJoint_EnableMotor(jointId: b3JointId, enableMotor: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	if (enableMotor != base.revoluteJoint.enableMotor) {
 		base.revoluteJoint.motorImpulse = 0.0;
 	}
@@ -177,46 +177,47 @@ export function b3RevoluteJoint_EnableMotor(jointId: b3JointId, enableMotor: boo
 }
 
 export function b3RevoluteJoint_IsMotorEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.enableMotor;
 }
 
 export function b3RevoluteJoint_SetMotorSpeed(jointId: b3JointId, motorSpeed: f32): void {
 	B3_ASSERT(b3IsValidFloat(motorSpeed));
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	base.revoluteJoint.motorSpeed = motorSpeed;
 }
 
 export function b3RevoluteJoint_GetMotorSpeed(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.motorSpeed;
 }
 
 export function b3RevoluteJoint_SetMaxMotorTorque(jointId: b3JointId, maxForce: f32): void {
 	B3_ASSERT(b3IsValidFloat(maxForce) && maxForce >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	base.revoluteJoint.maxMotorTorque = maxForce;
 }
 
 export function b3RevoluteJoint_GetMaxMotorTorque(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return base.revoluteJoint.maxMotorTorque;
 }
 
 export function b3RevoluteJoint_GetMotorTorque(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_revoluteJoint);
+	let base = changetype<b3RevoluteJointSim>(b3GetJointSimCheckType(jointId, b3_revoluteJoint));
 	return world.inv_h * base.revoluteJoint.motorImpulse;
 }
 
 export function b3GetRevoluteJointForce(world: b3World, base: b3JointSim): b3Vec3 {
-	let force = b3MulSV(world.inv_h, base.revoluteJoint.linearImpulse);
+	let force = b3MulSV(world.inv_h, changetype<b3RevoluteJointSim>(base).revoluteJoint.linearImpulse);
 	return force;
 }
 
 export function b3GetRevoluteJointTorque(world: b3World, base: b3JointSim): b3Vec3 {
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
-	ref joint = base.revoluteJoint;
+	let revoluteSim = changetype<b3RevoluteJointSim>(base);
+	ref joint = revoluteSim.revoluteJoint;
 	let axis = b3RotateVector(base.localFrameA.q, b3Vec3_axisZ);
 	axis = b3RotateVector(transformA.q, axis);
 
@@ -263,7 +264,8 @@ export function b3PrepareRevoluteJoint(base: b3JointSim, context: b3StepContext)
 	let invInertiaSum = b3AddMM(base.invIA, base.invIB);
 	base.fixedRotation = b3Det(invInertiaSum) < 1000.0 * FLT_MIN;
 
-	ref joint = base.revoluteJoint;
+	let revoluteSim = changetype<b3RevoluteJointSim>(base);
+	ref joint = revoluteSim.revoluteJoint;
 	joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
 	joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
@@ -316,7 +318,8 @@ export function b3WarmStartRevoluteJoint(base: b3JointSim, context: b3StepContex
 	let iA = base.invIA;
 	let iB = base.invIB;
 
-	ref joint = base.revoluteJoint;
+	let revoluteSim = changetype<b3RevoluteJointSim>(base);
+	ref joint = revoluteSim.revoluteJoint;
 
 	// dummy state for static bodies
 	let states = context.states;
@@ -358,7 +361,8 @@ export function b3SolveRevoluteJoint(base: b3JointSim, context: b3StepContext, u
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.revoluteJoint;
+	let revoluteSim = changetype<b3RevoluteJointSim>(base);
+	ref joint = revoluteSim.revoluteJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));

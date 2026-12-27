@@ -33,115 +33,115 @@ import { b3JointId, b3_motorJoint } from "./types";
 import { b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } from "./body";
 import { b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim, b3SolvePointConstraint } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3MotorJointSim, b3SolvePointConstraint } from "./joint";
 
 export function b3MotorJoint_SetLinearVelocity(jointId: b3JointId, velocity: b3Vec3): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.linearVelocity = velocity;
 }
 
 export function b3MotorJoint_GetLinearVelocity(jointId: b3JointId): b3Vec3 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.linearVelocity;
 }
 
 export function b3MotorJoint_SetAngularVelocity(jointId: b3JointId, velocity: b3Vec3): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.angularVelocity = velocity;
 }
 
 export function b3MotorJoint_GetAngularVelocity(jointId: b3JointId): b3Vec3 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.angularVelocity;
 }
 
 export function b3MotorJoint_SetMaxVelocityTorque(jointId: b3JointId, maxTorque: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.maxVelocityTorque = maxTorque;
 }
 
 export function b3MotorJoint_GetMaxVelocityTorque(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.maxVelocityTorque;
 }
 
 export function b3MotorJoint_SetMaxVelocityForce(jointId: b3JointId, maxForce: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.maxVelocityForce = maxForce;
 }
 
 export function b3MotorJoint_GetMaxVelocityForce(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.maxVelocityForce;
 }
 
 export function b3MotorJoint_SetLinearHertz(jointId: b3JointId, hertz: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.linearHertz = hertz;
 }
 
 export function b3MotorJoint_GetLinearHertz(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.linearHertz;
 }
 
 export function b3MotorJoint_SetLinearDampingRatio(jointId: b3JointId, damping: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.linearDampingRatio = damping;
 }
 
 export function b3MotorJoint_GetLinearDampingRatio(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.linearDampingRatio;
 }
 
 export function b3MotorJoint_SetAngularHertz(jointId: b3JointId, hertz: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.angularHertz = hertz;
 }
 
 export function b3MotorJoint_GetAngularHertz(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.angularHertz;
 }
 
 export function b3MotorJoint_SetAngularDampingRatio(jointId: b3JointId, damping: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.angularDampingRatio = damping;
 }
 
 export function b3MotorJoint_GetAngularDampingRatio(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.angularDampingRatio;
 }
 
 export function b3MotorJoint_SetMaxSpringForce(jointId: b3JointId, maxForce: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.maxSpringForce = b3MaxFloat(0.0, maxForce);
 }
 
 export function b3MotorJoint_GetMaxSpringForce(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.maxSpringForce;
 }
 
 export function b3MotorJoint_SetMaxSpringTorque(jointId: b3JointId, maxTorque: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	joint.motorJoint.maxSpringTorque = b3MaxFloat(0.0, maxTorque);
 }
 
 export function b3MotorJoint_GetMaxSpringTorque(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_motorJoint);
+	let joint = changetype<b3MotorJointSim>(b3GetJointSimCheckType(jointId, b3_motorJoint));
 	return joint.motorJoint.maxSpringTorque;
 }
 
 export function b3GetMotorJointForce(world: b3World, base: b3JointSim): b3Vec3 {
-	let force = b3MulSV(world.inv_h, b3Add(base.motorJoint.linearVelocityImpulse, base.motorJoint.linearSpringImpulse));
+	let force = b3MulSV(world.inv_h, b3Add(changetype<b3MotorJointSim>(base).motorJoint.linearVelocityImpulse, changetype<b3MotorJointSim>(base).motorJoint.linearSpringImpulse));
 	return force;
 }
 
 export function b3GetMotorJointTorque(world: b3World, base: b3JointSim): b3Vec3 {
-	return b3MulSV(world.inv_h, b3Add(base.motorJoint.angularVelocityImpulse, base.motorJoint.angularSpringImpulse));
+	return b3MulSV(world.inv_h, b3Add(changetype<b3MotorJointSim>(base).motorJoint.angularVelocityImpulse, changetype<b3MotorJointSim>(base).motorJoint.angularSpringImpulse));
 }
 
 // Point-to-point constraint
@@ -190,7 +190,8 @@ export function b3PrepareMotorJoint(base: b3JointSim, context: b3StepContext): v
 	let invInertiaSum = b3AddMM(base.invIA, base.invIB);
 	base.fixedRotation = b3Det(invInertiaSum) < 1000.0 * FLT_MIN;
 
-	ref joint = base.motorJoint;
+	let motorSim = changetype<b3MotorJointSim>(base);
+	ref joint = motorSim.motorJoint;
 	joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
 	joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
@@ -225,7 +226,8 @@ export function b3WarmStartMotorJoint(base: b3JointSim, context: b3StepContext):
 	let iA = base.invIA;
 	let iB = base.invIB;
 
-	ref joint = base.motorJoint;
+	let motorSim = changetype<b3MotorJointSim>(base);
+	ref joint = motorSim.motorJoint;
 
 	// dummy state for static bodies
 	let states = context.states;
@@ -260,7 +262,8 @@ export function b3SolveMotorJoint(base: b3JointSim, context: b3StepContext): voi
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.motorJoint;
+	let motorSim = changetype<b3MotorJointSim>(base);
+	ref joint = motorSim.motorJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));

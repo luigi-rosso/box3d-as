@@ -67,6 +67,14 @@ import {
 	b3GetJointReaction,
 	b3GetJointSimCheckType,
 	b3JointSim,
+	b3SphericalJointSim,
+	b3ParallelJointSim,
+	b3RevoluteJointSim,
+	b3PrismaticJointSim,
+	b3DistanceJointSim,
+	b3WheelJointSim,
+	b3WeldJointSim,
+	b3MotorJointSim,
 	b3Joint_GetAngularSeparation,
 	b3Joint_GetBodyA,
 	b3Joint_GetBodyB,
@@ -405,7 +413,8 @@ function PrintJointSim(base: b3JointSim): void {
 
 	switch (base.type) {
 		case b3_distanceJoint: {
-			ref j = base.distanceJoint;
+			let distanceSim = changetype<b3DistanceJointSim>(base);
+			ref j = distanceSim.distanceJoint;
 			vtag("distance");
 			vf32(j.impulse);
 			vf32(j.lowerImpulse);
@@ -423,7 +432,8 @@ function PrintJointSim(base: b3JointSim): void {
 			break;
 		}
 		case b3_motorJoint: {
-			ref j = base.motorJoint;
+			let motorSim = changetype<b3MotorJointSim>(base);
+			ref j = motorSim.motorJoint;
 			vtag("motor");
 			vvec(j.linearVelocityImpulse);
 			vvec(j.angularVelocityImpulse);
@@ -440,7 +450,8 @@ function PrintJointSim(base: b3JointSim): void {
 			break;
 		}
 		case b3_parallelJoint: {
-			ref j = base.parallelJoint;
+			let parallelSim = changetype<b3ParallelJointSim>(base);
+			ref j = parallelSim.parallelJoint;
 			vtag("parallel");
 			vf32(j.perpImpulse.x);
 			vf32(j.perpImpulse.y);
@@ -453,7 +464,8 @@ function PrintJointSim(base: b3JointSim): void {
 			break;
 		}
 		case b3_prismaticJoint: {
-			ref j = base.prismaticJoint;
+			let prismaticSim = changetype<b3PrismaticJointSim>(base);
+			ref j = prismaticSim.prismaticJoint;
 			vtag("prismatic");
 			vf32(j.perpImpulse.x);
 			vf32(j.perpImpulse.y);
@@ -471,7 +483,8 @@ function PrintJointSim(base: b3JointSim): void {
 			break;
 		}
 		case b3_revoluteJoint: {
-			ref j = base.revoluteJoint;
+			let revoluteSim = changetype<b3RevoluteJointSim>(base);
+			ref j = revoluteSim.revoluteJoint;
 			vtag("revolute");
 			vvec(j.linearImpulse);
 			vf32(j.perpImpulse.x);
@@ -489,7 +502,8 @@ function PrintJointSim(base: b3JointSim): void {
 			break;
 		}
 		case b3_sphericalJoint: {
-			ref j = base.sphericalJoint;
+			let sphericalSim = changetype<b3SphericalJointSim>(base);
+			ref j = sphericalSim.sphericalJoint;
 			vtag("spherical");
 			vvec(j.linearImpulse);
 			vvec(j.springImpulse);
@@ -506,7 +520,8 @@ function PrintJointSim(base: b3JointSim): void {
 			break;
 		}
 		case b3_weldJoint: {
-			ref j = base.weldJoint;
+			let weldSim = changetype<b3WeldJointSim>(base);
+			ref j = weldSim.weldJoint;
 			vtag("weld");
 			vvec(j.linearImpulse);
 			vvec(j.angularImpulse);
@@ -517,7 +532,8 @@ function PrintJointSim(base: b3JointSim): void {
 			break;
 		}
 		case b3_wheelJoint: {
-			ref j = base.wheelJoint;
+			let wheelSim = changetype<b3WheelJointSim>(base);
+			ref j = wheelSim.wheelJoint;
 			vtag("wheel");
 			vf32(j.linearImpulse.x);
 			vf32(j.linearImpulse.y);

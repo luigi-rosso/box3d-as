@@ -38,7 +38,7 @@ import { b3JointId, b3_prismaticJoint } from "./types";
 import { b3GetBodySim, b3GetBodyState, b3GetBodyTransform, b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } from "./body";
 import { b3GetWorld, b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3PrismaticJointSim } from "./joint";
 
 // Linear constraint (point-to-line)
 // joint axis is along joint frame A local z-axis
@@ -79,7 +79,7 @@ import { b3GetJointSimCheckType, b3JointSim } from "./joint";
 // Cdot + max(C1, 0)/h >= 0
 
 export function b3PrismaticJoint_EnableLimit(jointId: b3JointId, enableLimit: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	if (enableLimit != base.prismaticJoint.enableLimit) {
 		base.prismaticJoint.lowerImpulse = 0.0;
 		base.prismaticJoint.upperImpulse = 0.0;
@@ -88,17 +88,17 @@ export function b3PrismaticJoint_EnableLimit(jointId: b3JointId, enableLimit: bo
 }
 
 export function b3PrismaticJoint_IsLimitEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.enableLimit;
 }
 
 export function b3PrismaticJoint_GetLowerLimit(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.lowerTranslation;
 }
 
 export function b3PrismaticJoint_GetUpperLimit(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.upperTranslation;
 }
 
@@ -107,14 +107,14 @@ export function b3PrismaticJoint_SetLimits(jointId: b3JointId, lower: f32, upper
 	let lowerAngle = b3MinFloat(lower, upper);
 	let upperAngle = b3MaxFloat(lower, upper);
 
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	base.prismaticJoint.lowerTranslation = lowerAngle;
 	base.prismaticJoint.upperTranslation = upperAngle;
 }
 
 export function b3PrismaticJoint_GetTranslation(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
 	let transformB = b3GetBodyTransform(world, base.bodyIdB);
 
@@ -129,7 +129,7 @@ export function b3PrismaticJoint_GetTranslation(jointId: b3JointId): f32 {
 }
 
 export function b3PrismaticJoint_EnableSpring(jointId: b3JointId, enableSpring: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	if (enableSpring != base.prismaticJoint.enableSpring) {
 		base.prismaticJoint.springImpulse = 0.0;
 	}
@@ -137,45 +137,45 @@ export function b3PrismaticJoint_EnableSpring(jointId: b3JointId, enableSpring: 
 }
 
 export function b3PrismaticJoint_IsSpringEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.enableSpring;
 }
 
 export function b3PrismaticJoint_SetTargetTranslation(jointId: b3JointId, targetTranslation: f32): void {
 	B3_ASSERT(b3IsValidFloat(targetTranslation));
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	base.prismaticJoint.targetTranslation = targetTranslation;
 }
 
 export function b3PrismaticJoint_GetTargetTranslation(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.targetTranslation;
 }
 
 export function b3PrismaticJoint_SetSpringHertz(jointId: b3JointId, hertz: f32): void {
 	B3_ASSERT(b3IsValidFloat(hertz) && hertz >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	base.prismaticJoint.hertz = hertz;
 }
 
 export function b3PrismaticJoint_GetSpringHertz(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.hertz;
 }
 
 export function b3PrismaticJoint_SetSpringDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
 	B3_ASSERT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	base.prismaticJoint.dampingRatio = dampingRatio;
 }
 
 export function b3PrismaticJoint_GetSpringDampingRatio(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.dampingRatio;
 }
 
 export function b3PrismaticJoint_EnableMotor(jointId: b3JointId, enableMotor: bool): void {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	if (enableMotor != base.prismaticJoint.enableMotor) {
 		base.prismaticJoint.motorImpulse = 0.0;
 	}
@@ -183,41 +183,41 @@ export function b3PrismaticJoint_EnableMotor(jointId: b3JointId, enableMotor: bo
 }
 
 export function b3PrismaticJoint_IsMotorEnabled(jointId: b3JointId): bool {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.enableMotor;
 }
 
 export function b3PrismaticJoint_SetMotorSpeed(jointId: b3JointId, motorSpeed: f32): void {
 	B3_ASSERT(b3IsValidFloat(motorSpeed));
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	base.prismaticJoint.motorSpeed = motorSpeed;
 }
 
 export function b3PrismaticJoint_GetMotorSpeed(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.motorSpeed;
 }
 
 export function b3PrismaticJoint_SetMaxMotorForce(jointId: b3JointId, maxForce: f32): void {
 	B3_ASSERT(b3IsValidFloat(maxForce) && maxForce >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	base.prismaticJoint.maxMotorForce = maxForce;
 }
 
 export function b3PrismaticJoint_GetMaxMotorForce(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return base.prismaticJoint.maxMotorForce;
 }
 
 export function b3PrismaticJoint_GetMotorForce(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 	return world.inv_h * base.prismaticJoint.motorImpulse;
 }
 
 export function b3PrismaticJoint_GetSpeed(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_prismaticJoint);
+	let base = changetype<b3PrismaticJointSim>(b3GetJointSimCheckType(jointId, b3_prismaticJoint));
 
 	let bodySimA = b3GetBodySim(world, base.bodyIdA);
 	let bodySimB = b3GetBodySim(world, base.bodyIdB);
@@ -249,7 +249,8 @@ export function b3PrismaticJoint_GetSpeed(jointId: b3JointId): f32 {
 
 export function b3GetPrismaticJointForce(world: b3World, base: b3JointSim): b3Vec3 {
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
-	ref joint = base.prismaticJoint;
+	let prismaticSim = changetype<b3PrismaticJointSim>(base);
+	ref joint = prismaticSim.prismaticJoint;
 
 	// impulse in joint space
 	let impulse = b3Vec3(
@@ -271,7 +272,8 @@ export function b3GetPrismaticJointForce(world: b3World, base: b3JointSim): b3Ve
 
 export function b3GetPrismaticJointTorque(world: b3World, base: b3JointSim): b3Vec3 {
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
-	ref joint = base.prismaticJoint;
+	let prismaticSim = changetype<b3PrismaticJointSim>(base);
+	ref joint = prismaticSim.prismaticJoint;
 
 	let torque = b3MulSV(world.inv_h, joint.angularImpulse);
 	torque = b3RotateVector(base.localFrameA.q, torque);
@@ -306,7 +308,8 @@ export function b3PreparePrismaticJoint(base: b3JointSim, context: b3StepContext
 	let invInertiaSum = b3AddMM(base.invIA, base.invIB);
 	base.fixedRotation = b3Det(invInertiaSum) < 1000.0 * FLT_MIN;
 
-	ref joint = base.prismaticJoint;
+	let prismaticSim = changetype<b3PrismaticJointSim>(base);
+	ref joint = prismaticSim.prismaticJoint;
 	joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
 	joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
@@ -346,7 +349,8 @@ export function b3WarmStartPrismaticJoint(base: b3JointSim, context: b3StepConte
 	let iA = base.invIA;
 	let iB = base.invIB;
 
-	ref joint = base.prismaticJoint;
+	let prismaticSim = changetype<b3PrismaticJointSim>(base);
+	ref joint = prismaticSim.prismaticJoint;
 
 	// dummy state for static bodies
 	let states = context.states;
@@ -402,7 +406,8 @@ export function b3SolvePrismaticJoint(base: b3JointSim, context: b3StepContext, 
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.prismaticJoint;
+	let prismaticSim = changetype<b3PrismaticJointSim>(base);
+	ref joint = prismaticSim.prismaticJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));

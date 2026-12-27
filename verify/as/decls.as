@@ -81,6 +81,7 @@ import {
 	b3Joint,
 	b3JointEdge,
 	b3JointSim,
+	b3RevoluteJointSim,
 	b3MotorJoint,
 	b3ParallelJoint,
 	b3PrismaticJoint,
@@ -227,11 +228,12 @@ export function instantiate(): i32 {
 	world.joints.push(b3Joint());
 	world.joints[0].edges[0].bodyId = 1;
 	let jointEdge = b3JointEdge();
-	let jointSim = new b3JointSim();
-	ref revolute = jointSim.revoluteJoint;
+	let jointSim = new b3RevoluteJointSim();
+	let revoluteSim = changetype<b3RevoluteJointSim>(jointSim);
+	ref revolute = revoluteSim.revoluteJoint;
 	revolute.enableLimit = true;
-	bumpRevolute(jointSim.revoluteJoint);
-	errors += jointSim.revoluteJoint.enableLimit && jointSim.revoluteJoint.lowerImpulse == 1.0 ? 0 : 1;
+	bumpRevolute(changetype<b3RevoluteJointSim>(jointSim).revoluteJoint);
+	errors += changetype<b3RevoluteJointSim>(jointSim).revoluteJoint.enableLimit && changetype<b3RevoluteJointSim>(jointSim).revoluteJoint.lowerImpulse == 1.0 ? 0 : 1;
 	let distance = b3DistanceJoint();
 	let motor = b3MotorJoint();
 	let parallel = b3ParallelJoint();

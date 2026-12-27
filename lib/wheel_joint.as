@@ -38,10 +38,10 @@ import { b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } f
 import { b3GetBodyState, b3GetBodyTransform } from "./body";
 import { b3GetWorld, b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3WheelJointSim } from "./joint";
 
 export function b3WheelJoint_EnableSuspension(jointId: b3JointId, enableSpring: bool): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 
 	if (enableSpring != joint.wheelJoint.enableSuspensionSpring) {
 		joint.wheelJoint.enableSuspensionSpring = enableSpring;
@@ -50,32 +50,32 @@ export function b3WheelJoint_EnableSuspension(jointId: b3JointId, enableSpring: 
 }
 
 export function b3WheelJoint_IsSuspensionEnabled(jointId: b3JointId): bool {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.enableSuspensionSpring;
 }
 
 export function b3WheelJoint_SetSuspensionHertz(jointId: b3JointId, hertz: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.suspensionHertz = hertz;
 }
 
 export function b3WheelJoint_GetSuspensionHertz(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.suspensionHertz;
 }
 
 export function b3WheelJoint_SetSuspensionDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.suspensionDampingRatio = dampingRatio;
 }
 
 export function b3WheelJoint_GetSuspensionDampingRatio(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.suspensionDampingRatio;
 }
 
 export function b3WheelJoint_EnableSuspensionLimit(jointId: b3JointId, enableLimit: bool): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	if (joint.wheelJoint.enableSuspensionLimit != enableLimit) {
 		joint.wheelJoint.lowerSuspensionImpulse = 0.0;
 		joint.wheelJoint.upperSuspensionImpulse = 0.0;
@@ -84,23 +84,23 @@ export function b3WheelJoint_EnableSuspensionLimit(jointId: b3JointId, enableLim
 }
 
 export function b3WheelJoint_IsSuspensionLimitEnabled(jointId: b3JointId): bool {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.enableSuspensionLimit;
 }
 
 export function b3WheelJoint_GetLowerSuspensionLimit(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.lowerSuspensionLimit;
 }
 
 export function b3WheelJoint_GetUpperSuspensionLimit(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.upperSuspensionLimit;
 }
 
 export function b3WheelJoint_SetSuspensionLimits(jointId: b3JointId, lower: f32, upper: f32): void {
 	B3_ASSERT(lower <= upper);
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	if (lower != joint.wheelJoint.lowerSuspensionLimit || upper != joint.wheelJoint.upperSuspensionLimit) {
 		joint.wheelJoint.lowerSuspensionLimit = lower;
 		joint.wheelJoint.upperSuspensionLimit = upper;
@@ -110,7 +110,7 @@ export function b3WheelJoint_SetSuspensionLimits(jointId: b3JointId, lower: f32,
 }
 
 export function b3WheelJoint_EnableSpinMotor(jointId: b3JointId, enableMotor: bool): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	if (joint.wheelJoint.enableSpinMotor != enableMotor) {
 		joint.wheelJoint.spinImpulse = 0.0;
 		joint.wheelJoint.enableSpinMotor = enableMotor;
@@ -118,32 +118,32 @@ export function b3WheelJoint_EnableSpinMotor(jointId: b3JointId, enableMotor: bo
 }
 
 export function b3WheelJoint_IsSpinMotorEnabled(jointId: b3JointId): bool {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.enableSpinMotor;
 }
 
 export function b3WheelJoint_SetSpinMotorSpeed(jointId: b3JointId, motorSpeed: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.spinSpeed = motorSpeed;
 }
 
 export function b3WheelJoint_GetSpinMotorSpeed(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.spinSpeed;
 }
 
 export function b3WheelJoint_SetMaxSpinTorque(jointId: b3JointId, torque: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.maxSpinTorque = torque;
 }
 
 export function b3WheelJoint_GetMaxSpinTorque(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.maxSpinTorque;
 }
 
 export function b3WheelJoint_EnableSteering(jointId: b3JointId, flag: bool): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	if (joint.wheelJoint.enableSteering != flag) {
 		joint.wheelJoint.angularImpulse = b3Vec2(0.0, 0.0);
 		joint.wheelJoint.enableSteering = flag;
@@ -151,42 +151,42 @@ export function b3WheelJoint_EnableSteering(jointId: b3JointId, flag: bool): voi
 }
 
 export function b3WheelJoint_IsSteeringEnabled(jointId: b3JointId): bool {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.enableSteering;
 }
 
 export function b3WheelJoint_SetSteeringHertz(jointId: b3JointId, hertz: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.steeringHertz = hertz;
 }
 
 export function b3WheelJoint_GetSteeringHertz(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.steeringHertz;
 }
 
 export function b3WheelJoint_SetSteeringDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.steeringDampingRatio = dampingRatio;
 }
 
 export function b3WheelJoint_GetSteeringDampingRatio(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.steeringDampingRatio;
 }
 
 export function b3WheelJoint_SetMaxSteeringTorque(jointId: b3JointId, maxTorque: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.maxSteeringTorque = maxTorque;
 }
 
 export function b3WheelJoint_GetMaxSteeringTorque(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.maxSteeringTorque;
 }
 
 export function b3WheelJoint_EnableSteeringLimit(jointId: b3JointId, flag: bool): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	if (joint.wheelJoint.enableSteeringLimit != flag) {
 		joint.wheelJoint.lowerSteeringImpulse = 0.0;
 		joint.wheelJoint.upperSteeringImpulse = 0.0;
@@ -195,40 +195,40 @@ export function b3WheelJoint_EnableSteeringLimit(jointId: b3JointId, flag: bool)
 }
 
 export function b3WheelJoint_IsSteeringLimitEnabled(jointId: b3JointId): bool {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.enableSteeringLimit;
 }
 
 export function b3WheelJoint_GetLowerSteeringLimit(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.lowerSteeringLimit;
 }
 
 export function b3WheelJoint_GetUpperSteeringLimit(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.upperSteeringLimit;
 }
 
 export function b3WheelJoint_SetSteeringLimits(jointId: b3JointId, lowerRadians: f32, upperRadians: f32): void {
 	B3_ASSERT(lowerRadians <= upperRadians);
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.lowerSteeringLimit = lowerRadians;
 	joint.wheelJoint.upperSteeringLimit = upperRadians;
 }
 
 export function b3WheelJoint_SetTargetSteeringAngle(jointId: b3JointId, radians: f32): void {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	joint.wheelJoint.targetSteeringAngle = radians;
 }
 
 export function b3WheelJoint_GetTargetSteeringAngle(jointId: b3JointId): f32 {
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return joint.wheelJoint.targetSteeringAngle;
 }
 
 export function b3WheelJoint_GetSpinSpeed(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let base = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 
 	let idA = base.bodyIdA;
 	let idB = base.bodyIdB;
@@ -260,13 +260,13 @@ export function b3WheelJoint_GetSpinSpeed(jointId: b3JointId): f32 {
 
 export function b3WheelJoint_GetSpinTorque(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return world.inv_h * joint.wheelJoint.spinImpulse;
 }
 
 export function b3WheelJoint_GetSteeringAngle(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let base = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let base = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 
 	let idA = base.bodyIdA;
 	let idB = base.bodyIdB;
@@ -298,13 +298,14 @@ export function b3WheelJoint_GetSteeringAngle(jointId: b3JointId): f32 {
 
 export function b3WheelJoint_GetSteeringTorque(jointId: b3JointId): f32 {
 	let world = b3GetWorld(jointId.world0);
-	let joint = b3GetJointSimCheckType(jointId, b3_wheelJoint);
+	let joint = changetype<b3WheelJointSim>(b3GetJointSimCheckType(jointId, b3_wheelJoint));
 	return world.inv_h * joint.wheelJoint.steeringSpringImpulse;
 }
 
 export function b3GetWheelJointForce(world: b3World, base: b3JointSim): b3Vec3 {
 	let transformA = b3GetBodyTransform(world, base.bodyIdA);
-	ref joint = base.wheelJoint;
+	let wheelSim = changetype<b3WheelJointSim>(base);
+	ref joint = wheelSim.wheelJoint;
 
 	// impulse in joint space
 	let impulse = b3Vec3(
@@ -342,7 +343,7 @@ export function b3GetWheelJointTorque(world: b3World, base: b3JointSim): b3Vec3 
 
 	let matrixA = b3MakeMatrixFromQuat(qA);
 
-	return b3MulSV(world.inv_h * base.wheelJoint.spinImpulse, matrixA.cz);
+	return b3MulSV(world.inv_h * changetype<b3WheelJointSim>(base).wheelJoint.spinImpulse, matrixA.cz);
 }
 
 // See constraints.pdf
@@ -378,7 +379,8 @@ export function b3PrepareWheelJoint(base: b3JointSim, context: b3StepContext): v
 	let invInertiaSum = b3AddMM(base.invIA, base.invIB);
 	base.fixedRotation = b3Det(invInertiaSum) < 1000.0 * FLT_MIN;
 
-	ref joint = base.wheelJoint;
+	let wheelSim = changetype<b3WheelJointSim>(base);
+	ref joint = wheelSim.wheelJoint;
 
 	joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
 	joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
@@ -455,7 +457,8 @@ export function b3WarmStartWheelJoint(base: b3JointSim, context: b3StepContext):
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.wheelJoint;
+	let wheelSim = changetype<b3WheelJointSim>(base);
+	ref joint = wheelSim.wheelJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));
@@ -539,7 +542,8 @@ export function b3SolveWheelJoint(base: b3JointSim, context: b3StepContext, useB
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.wheelJoint;
+	let wheelSim = changetype<b3WheelJointSim>(base);
+	ref joint = wheelSim.wheelJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));

@@ -31,59 +31,59 @@ import { b3JointId, b3_weldJoint } from "./types";
 import { b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } from "./body";
 import { b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim, b3SolvePointConstraint } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3WeldJointSim, b3SolvePointConstraint } from "./joint";
 
 export function b3WeldJoint_SetLinearHertz(jointId: b3JointId, hertz: f32): void {
 	B3_ASSERT(b3IsValidFloat(hertz) && hertz >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+	let base = changetype<b3WeldJointSim>(b3GetJointSimCheckType(jointId, b3_weldJoint));
 	base.weldJoint.linearHertz = hertz;
 }
 
 export function b3WeldJoint_GetLinearHertz(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+	let base = changetype<b3WeldJointSim>(b3GetJointSimCheckType(jointId, b3_weldJoint));
 	return base.weldJoint.linearHertz;
 }
 
 export function b3WeldJoint_SetLinearDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
 	B3_ASSERT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+	let base = changetype<b3WeldJointSim>(b3GetJointSimCheckType(jointId, b3_weldJoint));
 	base.weldJoint.linearDampingRatio = dampingRatio;
 }
 
 export function b3WeldJoint_GetLinearDampingRatio(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+	let base = changetype<b3WeldJointSim>(b3GetJointSimCheckType(jointId, b3_weldJoint));
 	return base.weldJoint.linearDampingRatio;
 }
 
 export function b3WeldJoint_SetAngularHertz(jointId: b3JointId, hertz: f32): void {
 	B3_ASSERT(b3IsValidFloat(hertz) && hertz >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+	let base = changetype<b3WeldJointSim>(b3GetJointSimCheckType(jointId, b3_weldJoint));
 	base.weldJoint.angularHertz = hertz;
 }
 
 export function b3WeldJoint_GetAngularHertz(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+	let base = changetype<b3WeldJointSim>(b3GetJointSimCheckType(jointId, b3_weldJoint));
 	return base.weldJoint.angularHertz;
 }
 
 export function b3WeldJoint_SetAngularDampingRatio(jointId: b3JointId, dampingRatio: f32): void {
 	B3_ASSERT(b3IsValidFloat(dampingRatio) && dampingRatio >= 0.0);
-	let base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+	let base = changetype<b3WeldJointSim>(b3GetJointSimCheckType(jointId, b3_weldJoint));
 	base.weldJoint.angularDampingRatio = dampingRatio;
 }
 
 export function b3WeldJoint_GetAngularDampingRatio(jointId: b3JointId): f32 {
-	let base = b3GetJointSimCheckType(jointId, b3_weldJoint);
+	let base = changetype<b3WeldJointSim>(b3GetJointSimCheckType(jointId, b3_weldJoint));
 	return base.weldJoint.angularDampingRatio;
 }
 
 export function b3GetWeldJointForce(world: b3World, base: b3JointSim): b3Vec3 {
-	let force = b3MulSV(world.inv_h, base.weldJoint.linearImpulse);
+	let force = b3MulSV(world.inv_h, changetype<b3WeldJointSim>(base).weldJoint.linearImpulse);
 	return force;
 }
 
 export function b3GetWeldJointTorque(world: b3World, base: b3JointSim): b3Vec3 {
-	return b3MulSV(world.inv_h, base.weldJoint.angularImpulse);
+	return b3MulSV(world.inv_h, changetype<b3WeldJointSim>(base).weldJoint.angularImpulse);
 }
 
 @noinline
@@ -113,7 +113,8 @@ export function b3PrepareWeldJoint(base: b3JointSim, context: b3StepContext): vo
 	let invInertiaSum = b3AddMM(base.invIA, base.invIB);
 	base.fixedRotation = b3Det(invInertiaSum) < 1000.0 * FLT_MIN;
 
-	ref joint = base.weldJoint;
+	let weldSim = changetype<b3WeldJointSim>(base);
+	ref joint = weldSim.weldJoint;
 	joint.indexA = bodyA.setIndex == b3_awakeSet ? localIndexA : B3_NULL_INDEX;
 	joint.indexB = bodyB.setIndex == b3_awakeSet ? localIndexB : B3_NULL_INDEX;
 
@@ -153,7 +154,8 @@ export function b3WarmStartWeldJoint(base: b3JointSim, context: b3StepContext): 
 	let iA = base.invIA;
 	let iB = base.invIB;
 
-	ref joint = base.weldJoint;
+	let weldSim = changetype<b3WeldJointSim>(base);
+	ref joint = weldSim.weldJoint;
 
 	// dummy state for static bodies
 	let states = context.states;
@@ -191,7 +193,8 @@ export function b3SolveWeldJoint(base: b3JointSim, context: b3StepContext, useBi
 	let iB = base.invIB;
 
 	// dummy state for static bodies
-	ref joint = base.weldJoint;
+	let weldSim = changetype<b3WeldJointSim>(base);
+	ref joint = weldSim.weldJoint;
 	let states = context.states;
 	let stateA = load<b3BodyState>(b3StateAddress(states, joint.indexA));
 	let stateB = load<b3BodyState>(b3StateAddress(states, joint.indexB));

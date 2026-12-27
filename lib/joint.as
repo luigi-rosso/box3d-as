@@ -452,16 +452,62 @@ export class b3JointSim {
 	torqueThreshold: f32 = 0;
 
 	fixedRotation: bool = false;
+}
 
-	// The C union becomes one field per member; they do not alias.
+// C's union of joint types, a subclass each so a sim holds only its own
+export class b3DistanceJointSim extends b3JointSim {
 	distanceJoint: b3DistanceJoint = b3DistanceJoint();
+}
+
+export class b3MotorJointSim extends b3JointSim {
 	motorJoint: b3MotorJoint = b3MotorJoint();
+}
+
+export class b3ParallelJointSim extends b3JointSim {
 	parallelJoint: b3ParallelJoint = b3ParallelJoint();
+}
+
+export class b3RevoluteJointSim extends b3JointSim {
 	revoluteJoint: b3RevoluteJoint = b3RevoluteJoint();
+}
+
+export class b3SphericalJointSim extends b3JointSim {
 	sphericalJoint: b3SphericalJoint = b3SphericalJoint();
+}
+
+export class b3PrismaticJointSim extends b3JointSim {
 	prismaticJoint: b3PrismaticJoint = b3PrismaticJoint();
+}
+
+export class b3WeldJointSim extends b3JointSim {
 	weldJoint: b3WeldJoint = b3WeldJoint();
+}
+
+export class b3WheelJointSim extends b3JointSim {
 	wheelJoint: b3WheelJoint = b3WheelJoint();
+}
+
+export function b3NewJointSim(type: b3JointType): b3JointSim {
+	switch (type) {
+		case b3_distanceJoint:
+			return new b3DistanceJointSim();
+		case b3_motorJoint:
+			return new b3MotorJointSim();
+		case b3_parallelJoint:
+			return new b3ParallelJointSim();
+		case b3_revoluteJoint:
+			return new b3RevoluteJointSim();
+		case b3_sphericalJoint:
+			return new b3SphericalJointSim();
+		case b3_prismaticJoint:
+			return new b3PrismaticJointSim();
+		case b3_weldJoint:
+			return new b3WeldJointSim();
+		case b3_wheelJoint:
+			return new b3WheelJointSim();
+		default:
+			return new b3JointSim();
+	}
 }
 
 // K = [(1/m1 + 1/m2) * eye(2) - skew(r1) * invI1 * skew(r1) - skew(r2) * invI2 * skew(r2)]
@@ -554,7 +600,8 @@ export function b3GetJointSimCheckType(jointId: b3JointId, type: b3JointType): b
 	B3_ASSERT(world.joints[joint].type == type);
 	let jointSim = b3GetJointSim(world, joint);
 	B3_ASSERT(jointSim.type == type);
-	return jointSim;
+	// A mismatched sim is too small for the caller's fields
+	return jointSim.type == type ? jointSim : b3NewJointSim(type);
 }
 
 function b3DestroyContactsBetweenBodies(world: b3World, bodyIdA: i32, bodyIdB: i32): void {
@@ -676,7 +723,7 @@ function b3CreateJoint(world: b3World, def: b3JointDef, type: b3JointType): b3Jo
 		world.joints[jointId].setIndex = b3_disabledSet;
 		world.joints[jointId].localIndex = set.jointSims.length;
 
-		jointSim = new b3JointSim();
+		jointSim = b3NewJointSim(type);
 		set.jointSims.push(jointSim);
 
 		jointSim.jointId = jointId;
@@ -688,7 +735,7 @@ function b3CreateJoint(world: b3World, def: b3JointDef, type: b3JointType): b3Jo
 		world.joints[jointId].setIndex = b3_staticSet;
 		world.joints[jointId].localIndex = set.jointSims.length;
 
-		jointSim = new b3JointSim();
+		jointSim = b3NewJointSim(type);
 		set.jointSims.push(jointSim);
 
 		jointSim.jointId = jointId;
@@ -718,7 +765,7 @@ function b3CreateJoint(world: b3World, def: b3JointDef, type: b3JointType): b3Jo
 		world.joints[jointId].setIndex = setIndex;
 		world.joints[jointId].localIndex = set.jointSims.length;
 
-		jointSim = new b3JointSim();
+		jointSim = b3NewJointSim(type);
 		set.jointSims.push(jointSim);
 
 		jointSim.jointId = jointId;
@@ -839,7 +886,7 @@ export function b3CreateDistanceJoint(worldId: b3WorldId, def: b3DistanceJointDe
 
 	let pair = b3CreateJoint(world, def.base, b3_distanceJoint);
 
-	let joint = pair.jointSim;
+	let joint = changetype<b3DistanceJointSim>(pair.jointSim);
 
 	joint.distanceJoint = b3DistanceJoint();
 	joint.distanceJoint.length = b3MaxFloat(def.length, B3_LINEAR_SLOP());
@@ -871,7 +918,7 @@ export function b3CreateMotorJoint(worldId: b3WorldId, def: b3MotorJointDef): b3
 	let world = w!;
 
 	let pair = b3CreateJoint(world, def.base, b3_motorJoint);
-	let joint = pair.jointSim;
+	let joint = changetype<b3MotorJointSim>(pair.jointSim);
 
 	joint.motorJoint = b3MotorJoint();
 	joint.motorJoint.linearVelocity = def.linearVelocity;
@@ -915,7 +962,7 @@ export function b3CreateParallelJoint(worldId: b3WorldId, def: b3ParallelJointDe
 
 	let pair = b3CreateJoint(world, def.base, b3_parallelJoint);
 
-	let joint = pair.jointSim;
+	let joint = changetype<b3ParallelJointSim>(pair.jointSim);
 
 	joint.parallelJoint = b3ParallelJoint();
 	joint.parallelJoint.hertz = def.hertz;
@@ -937,7 +984,7 @@ export function b3CreatePrismaticJoint(worldId: b3WorldId, def: b3PrismaticJoint
 
 	let pair = b3CreateJoint(world, def.base, b3_prismaticJoint);
 
-	let joint = pair.jointSim;
+	let joint = changetype<b3PrismaticJointSim>(pair.jointSim);
 
 	joint.prismaticJoint = b3PrismaticJoint();
 	joint.prismaticJoint.hertz = def.hertz;
@@ -965,7 +1012,7 @@ export function b3CreateRevoluteJoint(worldId: b3WorldId, def: b3RevoluteJointDe
 
 	let pair = b3CreateJoint(world, def.base, b3_revoluteJoint);
 
-	let joint = pair.jointSim;
+	let joint = changetype<b3RevoluteJointSim>(pair.jointSim);
 
 	joint.revoluteJoint = b3RevoluteJoint();
 	joint.revoluteJoint.hertz = def.hertz;
@@ -999,7 +1046,7 @@ export function b3CreateSphericalJoint(worldId: b3WorldId, def: b3SphericalJoint
 
 	let pair = b3CreateJoint(world, def.base, b3_sphericalJoint);
 
-	let joint = pair.jointSim;
+	let joint = changetype<b3SphericalJointSim>(pair.jointSim);
 
 	joint.sphericalJoint = b3SphericalJoint();
 	joint.sphericalJoint.hertz = def.hertz;
@@ -1037,7 +1084,7 @@ export function b3CreateWeldJoint(worldId: b3WorldId, def: b3WeldJointDef): b3Jo
 
 	let pair = b3CreateJoint(world, def.base, b3_weldJoint);
 
-	let joint = pair.jointSim;
+	let joint = changetype<b3WeldJointSim>(pair.jointSim);
 
 	joint.weldJoint = b3WeldJoint();
 	joint.weldJoint.linearHertz = def.linearHertz;
@@ -1060,7 +1107,7 @@ export function b3CreateWheelJoint(worldId: b3WorldId, def: b3WheelJointDef): b3
 
 	let pair = b3CreateJoint(world, def.base, b3_wheelJoint);
 
-	let joint = pair.jointSim;
+	let joint = changetype<b3WheelJointSim>(pair.jointSim);
 
 	joint.wheelJoint = b3WheelJoint();
 	joint.wheelJoint.enableSuspensionSpring = def.enableSuspensionSpring;
@@ -1325,27 +1372,31 @@ export function b3GetJointReaction(world: b3World, sim: b3JointSim, invTimeStep:
 
 	switch (sim.type) {
 		case b3_parallelJoint: {
-			ref joint = sim.parallelJoint;
+			let parallelSim = changetype<b3ParallelJointSim>(sim);
+			ref joint = parallelSim.parallelJoint;
 			let impulse = b3Vec3(joint.perpImpulse.x, joint.perpImpulse.y, 0.0);
 			angularImpulse = b3Length(impulse);
 			break;
 		}
 
 		case b3_distanceJoint: {
-			ref joint = sim.distanceJoint;
+			let distanceSim = changetype<b3DistanceJointSim>(sim);
+			ref joint = distanceSim.distanceJoint;
 			linearImpulse = b3AbsFloat(joint.impulse + joint.lowerImpulse - joint.upperImpulse + joint.motorImpulse);
 			break;
 		}
 
 		case b3_motorJoint: {
-			ref joint = sim.motorJoint;
+			let motorSim = changetype<b3MotorJointSim>(sim);
+			ref joint = motorSim.motorJoint;
 			linearImpulse = b3Length(b3Add(joint.linearVelocityImpulse, joint.linearSpringImpulse));
 			angularImpulse = b3Length(b3Add(joint.angularVelocityImpulse, joint.angularSpringImpulse));
 			break;
 		}
 
 		case b3_prismaticJoint: {
-			ref joint = sim.prismaticJoint;
+			let prismaticSim = changetype<b3PrismaticJointSim>(sim);
+			ref joint = prismaticSim.prismaticJoint;
 			let impulse = b3Vec3(
 				joint.motorImpulse + joint.lowerImpulse - joint.upperImpulse,
 				joint.perpImpulse.x,
@@ -1357,7 +1408,8 @@ export function b3GetJointReaction(world: b3World, sim: b3JointSim, invTimeStep:
 		}
 
 		case b3_revoluteJoint: {
-			ref joint = sim.revoluteJoint;
+			let revoluteSim = changetype<b3RevoluteJointSim>(sim);
+			ref joint = revoluteSim.revoluteJoint;
 			linearImpulse = b3Length(joint.linearImpulse);
 			let impulse = b3Vec3(
 				joint.perpImpulse.x,
@@ -1370,7 +1422,8 @@ export function b3GetJointReaction(world: b3World, sim: b3JointSim, invTimeStep:
 
 		case b3_sphericalJoint: {
 			// todo improve performance
-			ref joint = sim.sphericalJoint;
+			let sphericalSim = changetype<b3SphericalJointSim>(sim);
+			ref joint = sphericalSim.sphericalJoint;
 			linearImpulse = b3Length(joint.linearImpulse);
 
 			let xfA = b3GetBodyTransform(world, sim.bodyIdA);
@@ -1392,7 +1445,8 @@ export function b3GetJointReaction(world: b3World, sim: b3JointSim, invTimeStep:
 		}
 
 		case b3_weldJoint: {
-			ref joint = sim.weldJoint;
+			let weldSim = changetype<b3WeldJointSim>(sim);
+			ref joint = weldSim.weldJoint;
 			linearImpulse = b3Length(joint.linearImpulse);
 			angularImpulse = b3Length(joint.angularImpulse);
 			break;
@@ -1400,7 +1454,8 @@ export function b3GetJointReaction(world: b3World, sim: b3JointSim, invTimeStep:
 
 		case b3_wheelJoint: {
 			// todo probably wrong
-			ref joint = sim.wheelJoint;
+			let wheelSim = changetype<b3WheelJointSim>(sim);
+			ref joint = wheelSim.wheelJoint;
 			let perpImpulse = joint.linearImpulse;
 			let axialImpulse: f32 = joint.suspensionSpringImpulse + joint.lowerSuspensionImpulse - joint.upperSuspensionImpulse;
 			linearImpulse = Mathf.sqrt(perpImpulse.x * perpImpulse.x + perpImpulse.y * perpImpulse.y + axialImpulse * axialImpulse);
@@ -1519,7 +1574,8 @@ export function b3Joint_GetLinearSeparation(jointId: b3JointId): f32 {
 			return 0.0;
 
 		case b3_distanceJoint: {
-			ref distanceJoint = base.distanceJoint;
+			let distanceSim = changetype<b3DistanceJointSim>(base);
+			ref distanceJoint = distanceSim.distanceJoint;
 			let length = b3Length(dp);
 			if (distanceJoint.enableSpring) {
 				if (distanceJoint.enableLimit) {
@@ -1547,7 +1603,8 @@ export function b3Joint_GetLinearSeparation(jointId: b3JointId): f32 {
 			return 0.0;
 
 		case b3_prismaticJoint: {
-			ref prismaticJoint = base.prismaticJoint;
+			let prismaticSim = changetype<b3PrismaticJointSim>(base);
+			ref prismaticJoint = prismaticSim.prismaticJoint;
 			let axisA = b3RotateVector(xfA.q, b3Vec3_axisX);
 			let perpA = b3Perp(axisA);
 			let perpendicularSeparation = b3AbsFloat(b3Dot(perpA, dp));
@@ -1574,7 +1631,8 @@ export function b3Joint_GetLinearSeparation(jointId: b3JointId): f32 {
 			return b3Length(dp);
 
 		case b3_weldJoint: {
-			ref weldJoint = base.weldJoint;
+			let weldSim = changetype<b3WeldJointSim>(base);
+			ref weldJoint = weldSim.weldJoint;
 			if (weldJoint.linearHertz == 0.0) {
 				return b3Length(dp);
 			}
@@ -1583,7 +1641,8 @@ export function b3Joint_GetLinearSeparation(jointId: b3JointId): f32 {
 		}
 
 		case b3_wheelJoint: {
-			ref wheelJoint = base.wheelJoint;
+			let wheelSim = changetype<b3WheelJointSim>(base);
+			ref wheelJoint = wheelSim.wheelJoint;
 			let axisA = b3RotateVector(xfA.q, b3Vec3_axisX);
 			let perpA = b3Perp(axisA);
 			let perpendicularSeparation = b3AbsFloat(b3Dot(perpA, dp));
@@ -1639,7 +1698,8 @@ export function b3Joint_GetAngularSeparation(jointId: b3JointId): f32 {
 			return b3GetQuatAngle(relQ);
 
 		case b3_revoluteJoint: {
-			ref revoluteJoint = base.revoluteJoint;
+			let revoluteSim = changetype<b3RevoluteJointSim>(base);
+			ref revoluteJoint = revoluteSim.revoluteJoint;
 			if (revoluteJoint.enableLimit) {
 				let angle = b3GetTwistAngle(relQ);
 				if (angle < revoluteJoint.lowerAngle) {
@@ -1657,7 +1717,8 @@ export function b3Joint_GetAngularSeparation(jointId: b3JointId): f32 {
 		}
 
 		case b3_sphericalJoint: {
-			ref sphericalJoint = base.sphericalJoint;
+			let sphericalSim = changetype<b3SphericalJointSim>(base);
+			ref sphericalJoint = sphericalSim.sphericalJoint;
 			let sum: f32 = 0.0;
 			if (sphericalJoint.enableConeLimit) {
 				let swingAngle = b3GetSwingAngle(relQ);
@@ -1674,7 +1735,8 @@ export function b3Joint_GetAngularSeparation(jointId: b3JointId): f32 {
 		}
 
 		case b3_weldJoint: {
-			ref weldJoint = base.weldJoint;
+			let weldSim = changetype<b3WeldJointSim>(base);
+			ref weldJoint = weldSim.weldJoint;
 			if (weldJoint.angularHertz == 0.0) {
 				return b3GetQuatAngle(relQ);
 			}
