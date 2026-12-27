@@ -22,6 +22,7 @@ import {
 	b3Lerp,
 	b3MakeMatrixFromQuat,
 	b3MaxFloat,
+	b3MinInt,
 	b3MulAdd,
 	b3MulMV,
 	b3MulSV,
@@ -36,6 +37,7 @@ import {
 	b3Vec3,
 	b3Vec3_zero,
 } from "./math_functions";
+import { b3LaneL } from "./simd";
 import { b3Blend3, b3ScalarTripleProduct } from "./math_internal";
 import {
 	b3CastOutput,
@@ -45,6 +47,7 @@ import {
 	b3ShapeProxy,
 	b3Simplex,
 	b3SimplexCache,
+	b3SimplexVertex,
 	b3Sweep,
 	b3TOIInput,
 	b3TOIOutput,
@@ -59,10 +62,17 @@ const B3_MAX_SIMPLEX_VERTICES: i32 = 4;
 const B3_MAX_GJK_ITERATIONS: i32 = 32;
 
 export function b3GetProxySupport(proxy: b3ShapeProxy, axis: b3Vec3): i32 {
-	let count = proxy.count;
-	let points = proxy.points;
+	return b3GetPointSupport(proxy.points, proxy.count, axis);
+}
 
-	if (B3_ASSERT_ENABLED) B3_ASSERT(count > 0);
+export function b3GetPointSupport(points: StaticArray<b3Vec3>, count: i32, axis: b3Vec3): i32 {
+	if (B3_ASSERT_ENABLED) B3_ASSERT(0 < count && count <= points.length);
+
+	if (ASC_FEATURE_SIMD) {
+		if (count >= 4) {
+			return b3GetPointSupportWide(points, count, axis);
+		}
+	}
 
 	// We move the first vertex into the origin for improved precision.
 	// This is necessary since we don't have shape transforms and
@@ -83,26 +93,50 @@ export function b3GetProxySupport(proxy: b3ShapeProxy, axis: b3Vec3): i32 {
 	return maxIndex;
 }
 
-export function b3GetPointSupport(points: StaticArray<b3Vec3>, count: i32, axis: b3Vec3): i32 {
-	if (B3_ASSERT_ENABLED) B3_ASSERT(count > 0);
+// Each lane keeps its first best point, so the lowest index among equal lanes is the one the loop above finds
+@unchecked
+function b3GetPointSupportWide(points: StaticArray<b3Vec3>, count: i32, axis: b3Vec3): i32 {
+	if (ASC_FEATURE_SIMD) {
+		let origin = points[0];
+		let base = changetype<usize>(points);
+		let best = f32x4.splat(0.0);
+		let bestIndex = i32x4.splat(0);
+		let lanes = i32x4.replace_lane(i32x4.replace_lane(i32x4.replace_lane(i32x4.splat(0), 1, 1), 2, 2), 3, 3);
 
-	// We move the first vertex into the origin for improved precision.
-	// This is necessary since we don't have shape transforms and
-	// vertices can potentially be far away from the origin (large).
-	let origin = points[0];
-	let maxIndex = 0;
-	let maxProjection: f32 = 0.0;
+		for (let i = 0; i < count; i += 4) {
+			// The last block starts early enough to end at the last point
+			let first = b3MinInt(i, count - 4);
+			let p = base + <usize>first * sizeof<b3Vec3>();
+			let a = v128.load(p);
+			let b = v128.load(p, 16);
+			let c = v128.load(p, 32);
+			let x = v128.shuffle<f32>(v128.shuffle<f32>(a, b, 0, 3, 6, 6), c, 0, 1, 2, 5);
+			let y = v128.shuffle<f32>(v128.shuffle<f32>(a, b, 1, 4, 7, 7), c, 0, 1, 2, 6);
+			let z = v128.shuffle<f32>(v128.shuffle<f32>(a, b, 2, 5, 5, 5), c, 0, 1, 4, 7);
 
-	for (let index = 1; index < count; ++index) {
-		// We subtract the first vertex since we are shifting into the origin.
-		let projection = b3Dot(axis, b3Sub(points[index], origin));
-		if (projection > maxProjection) {
-			maxIndex = index;
-			maxProjection = projection;
+			x = f32x4.mul(f32x4.splat(axis.x), f32x4.sub(x, f32x4.splat(origin.x)));
+			y = f32x4.mul(f32x4.splat(axis.y), f32x4.sub(y, f32x4.splat(origin.y)));
+			z = f32x4.mul(f32x4.splat(axis.z), f32x4.sub(z, f32x4.splat(origin.z)));
+			let projection = f32x4.add(f32x4.add(x, y), z);
+
+			let better = f32x4.gt(projection, best);
+			best = v128.bitselect(projection, best, better);
+			bestIndex = v128.bitselect(i32x4.add(i32x4.splat(first), lanes), bestIndex, better);
 		}
-	}
 
-	return maxIndex;
+		let maxIndex = i32x4.extract_lane(bestIndex, 0);
+		let maxProjection = f32x4.extract_lane(best, 0);
+		for (let lane = 1; lane < 4; ++lane) {
+			let projection = b3LaneL<v128>(best, lane);
+			let index = lane == 1 ? i32x4.extract_lane(bestIndex, 1) : lane == 2 ? i32x4.extract_lane(bestIndex, 2) : i32x4.extract_lane(bestIndex, 3);
+			if (projection > maxProjection || (projection == maxProjection && index < maxIndex)) {
+				maxProjection = projection;
+				maxIndex = index;
+			}
+		}
+		return maxIndex;
+	}
+	return 0;
 }
 
 function b3BarycentricCoordsEdge(a: b3Vec3, b: b3Vec3): FixedArray<f32, 3> {
@@ -705,14 +739,13 @@ const B3_GJK_SIMPLEX: i32 = 0;
 const B3_GJK_BACKUP: i32 = 1;
 @parallel.shared const s_gjkSimplexes = new StaticArray<b3Simplex>(2 * B3_MAX_WORKERS);
 
-function b3ZeroGJKSimplexes(base: i32): void {
-	memory.fill(changetype<usize>(s_gjkSimplexes) + <usize>base * sizeof<b3Simplex>(), 0, 2 * sizeof<b3Simplex>());
-}
-
+// Copies the count and the vertices in use
 function b3CopyGJKSimplex(dst: i32, src: i32): void {
 	let base = changetype<usize>(s_gjkSimplexes);
 	let size = sizeof<b3Simplex>();
-	memory.copy(base + <usize>dst * size, base + <usize>src * size, size);
+	let count = s_gjkSimplexes[src].count;
+	s_gjkSimplexes[dst].count = count;
+	memory.copy(base + <usize>dst * size, base + <usize>src * size, <usize>count * sizeof<b3SimplexVertex>());
 }
 
 // Checked accesses for b3ShapeDistance, which is otherwise unchecked: the cached indices and the
@@ -751,7 +784,11 @@ export function b3ShapeDistance(
 	if (B3_ASSERT_ENABLED) B3_ASSERT(cache.count <= <u16>B3_MAX_SIMPLEX_VERTICES);
 
 	let gjkBase = 2 * workerIndex;
-	b3ZeroGJKSimplexes(gjkBase);
+	s_gjkSimplexes[gjkBase + B3_GJK_BACKUP].count = 0;
+	if (simplexes != null) {
+		// Recorded simplexes include the vertices not in use
+		memory.fill(changetype<usize>(s_gjkSimplexes) + <usize>gjkBase * sizeof<b3Simplex>(), 0, sizeof<b3Simplex>());
+	}
 	ref simplex = s_gjkSimplexes[gjkBase + B3_GJK_SIMPLEX];
 
 	simplex.count = <i32>cache.count;
