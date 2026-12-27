@@ -81,7 +81,12 @@ import {
 	b3SubV,
 	b3TestBoundsOverlap,
 	b3TestBoundsRayOverlap,
+	b3LoadVec3L,
+	b3SetL,
+	b3TestBoundsOverlapL,
 	b3TestBoundsTriangleOverlap,
+	b3TestBoundsTriangleOverlapL,
+	b3V32,
 	b3_halfV,
 	b3_oneV,
 } from "./simd";
@@ -1940,6 +1945,96 @@ export function b3QueryMesh(mesh: b3Mesh, bounds: b3AABB, fcn: b3MeshQueryFcn): 
 	b3QueryMeshVisitor<b3MeshQueryFcn>(mesh, bounds, fcn, new StaticArray<i32>(B3_MESH_STACK_SIZE));
 }
 
+// The address of an element, checked, since meshes come from the user
+@inline function b3VertexAddress(vertices: StaticArray<b3Vec3>, index: i32): usize {
+	if (<u32>index >= <u32>vertices.length) {
+		unreachable();
+	}
+	return changetype<usize>(vertices) + <usize>index * sizeof<b3Vec3>();
+}
+
+// The walk of b3QueryMeshVisitor on whole vectors
+function b3QueryMeshVisitorWide<V>(
+	mesh: b3Mesh,
+	boundsMin: b3V32,
+	boundsMax: b3V32,
+	boundsCenter: b3V32,
+	boundsExtent: b3V32,
+	fcn: V,
+	stack: StaticArray<i32>,
+): void {
+	if (ASC_FEATURE_SIMD) {
+		let meshScale = mesh.scale;
+		let ccw = meshScale.x * meshScale.y * meshScale.z > 0.0;
+		let nodes = mesh.data.nodes;
+		let triangles = mesh.data.triangles;
+		let vertices = mesh.data.vertices;
+		let lower = b3SetL<v128>(boundsMin.x, boundsMin.y, boundsMin.z, 0.0);
+		let upper = b3SetL<v128>(boundsMax.x, boundsMax.y, boundsMax.z, 0.0);
+		let center = b3SetL<v128>(boundsCenter.x, boundsCenter.y, boundsCenter.z, 0.0);
+		let extent = b3SetL<v128>(boundsExtent.x, boundsExtent.y, boundsExtent.z, 0.0);
+
+		if (!b3NodeOverlapsL<v128>(nodes, 0, lower, upper)) {
+			return;
+		}
+
+		let count = 0;
+		let node = 0;
+		while (true) {
+			if (b3IsLeaf(nodes, node)) {
+				let triangleEnd = <i32>nodes[node].triangleOffset + <i32>nodes[node].data.asLeaf.triangleCount;
+				for (let triangleIndex = <i32>nodes[node].triangleOffset; triangleIndex < triangleEnd; ++triangleIndex) {
+					let triangle = triangles[triangleIndex];
+					let v1 = b3LoadVec3L<v128>(b3VertexAddress(vertices, triangle.index1));
+					let v2 = b3LoadVec3L<v128>(b3VertexAddress(vertices, triangle.index2));
+					let v3 = b3LoadVec3L<v128>(b3VertexAddress(vertices, triangle.index3));
+
+					if (b3TestBoundsTriangleOverlapL<v128>(center, extent, v1, v2, v3)) {
+						let a = b3Mul(meshScale, vertices[triangle.index1]);
+						let b = b3Mul(meshScale, vertices[ccw ? triangle.index2 : triangle.index3]);
+						let c = b3Mul(meshScale, vertices[ccw ? triangle.index3 : triangle.index2]);
+						if (b3VisitMeshTriangle<V>(fcn, a, b, c, triangleIndex) == false) {
+							return;
+						}
+					}
+				}
+			} else {
+				let leftChild = b3GetLeftChild(nodes, node);
+				let rightChild = b3GetRightChild(nodes, node);
+				let overlapLeft = b3NodeOverlapsL<v128>(nodes, leftChild, lower, upper);
+				let overlapRight = b3NodeOverlapsL<v128>(nodes, rightChild, lower, upper);
+
+				if (overlapLeft) {
+					if (overlapRight) {
+						if (B3_ASSERT_ENABLED) B3_ASSERT(count <= B3_MESH_STACK_SIZE - 1);
+						stack[count++] = rightChild;
+					}
+					node = leftChild;
+					continue;
+				}
+
+				if (overlapRight) {
+					node = rightChild;
+					continue;
+				}
+			}
+
+			if (count == 0) {
+				break;
+			}
+			node = stack[--count];
+		}
+	}
+}
+
+@inline function b3NodeOverlapsL<T>(nodes: StaticArray<b3MeshNode>, node: i32, lower: T, upper: T): bool {
+	if (<u32>node >= <u32>nodes.length) {
+		unreachable();
+	}
+	let p = changetype<usize>(nodes) + <usize>node * sizeof<b3MeshNode>();
+	return b3TestBoundsOverlapL<T>(p + offsetof<b3MeshNode>("lowerBound"), p + offsetof<b3MeshNode>("upperBound"), lower, upper);
+}
+
 /// b3QueryMesh with a visitor whose visit(a, b, c, triangleIndex) method is the callback, over the caller's stack of
 /// B3_MESH_STACK_SIZE, which parallel parts can run.
 export function b3QueryMeshVisitor<V>(mesh: b3Mesh, bounds: b3AABB, fcn: V, stack: StaticArray<i32>): void {
@@ -1955,6 +2050,11 @@ export function b3QueryMeshVisitor<V>(mesh: b3Mesh, bounds: b3AABB, fcn: V, stac
 	let invScaledBoundsMax = b3MaxV(temp1, temp2);
 	let invScaledBoundsCenter = b3MulV(b3_halfV, b3AddV(invScaledBoundsMin, invScaledBoundsMax));
 	let invScaledBoundsExtent = b3SubV(invScaledBoundsMax, invScaledBoundsCenter);
+
+	if (ASC_FEATURE_SIMD) {
+		b3QueryMeshVisitorWide<V>(mesh, invScaledBoundsMin, invScaledBoundsMax, invScaledBoundsCenter, invScaledBoundsExtent, fcn, stack);
+		return;
+	}
 
 	let data = mesh.data;
 

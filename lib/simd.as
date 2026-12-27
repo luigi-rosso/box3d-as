@@ -643,6 +643,71 @@ export function b3SetSIMDWidth(width: i32): void {
   return b3V32(d, d, d);
 }
 
+// The three floats at p with a zero last lane; v128 only
+@inline export function b3LoadVec3L<T>(p: usize): T {
+	return v128.load32_lane(p + 8, v128.load64_lane(p, f32x4.splat(0.0), 0), 2);
+}
+
+// a cross b, left in the order z, x, y; v128 only
+@inline function b3CrossRotatedL<T>(a: T, aYZX: T, b: T, bYZX: T): T {
+	return f32x4.sub(f32x4.mul(a, bYZX), f32x4.mul(aYZX, b));
+}
+
+@inline function b3RotateYZXL<T>(a: T): T {
+	return v128.shuffle<f32>(a, a, 1, 2, 0, 3);
+}
+
+@inline function b3DotRotatedL<T>(a: T, b: T): f32 {
+	let m = f32x4.mul(a, b);
+	return f32x4.extract_lane(m, 1) + f32x4.extract_lane(m, 2) + f32x4.extract_lane(m, 0);
+}
+
+@inline function b3EdgeSeparatesL<T>(edge: T, sum: T, other: T, extent: T, extentYZX: T): bool {
+	let edgeYZX = b3RotateYZXL<T>(edge);
+	let a = f32x4.abs(b3CrossRotatedL<T>(edge, edgeYZX, sum, b3RotateYZXL<T>(sum)));
+	let b = f32x4.abs(b3CrossRotatedL<T>(edge, edgeYZX, other, b3RotateYZXL<T>(other)));
+	let c = f32x4.add(f32x4.mul(f32x4.abs(edge), extentYZX), f32x4.mul(f32x4.abs(edgeYZX), extent));
+	let separation = f32x4.sub(f32x4.sub(a, b), f32x4.mul(f32x4.splat(2.0), c));
+	return v128.any_true(f32x4.gt(separation, f32x4.splat(0.0)));
+}
+
+// b3TestBoundsTriangleOverlap on whole vectors with zero last lanes; v128 only
+export function b3TestBoundsTriangleOverlapL<T>(center: T, extent: T, v1: T, v2: T, v3: T): bool {
+	v1 = f32x4.sub(v1, center);
+	v2 = f32x4.sub(v2, center);
+	v3 = f32x4.sub(v3, center);
+
+	let zero = f32x4.splat(0.0);
+	let triangleMin = f32x4.pmin(f32x4.pmin(v3, v2), v1);
+	let triangleMax = f32x4.pmax(f32x4.pmax(v3, v2), v1);
+	let faceSeparation = f32x4.pmax(f32x4.neg(f32x4.add(triangleMax, extent)), f32x4.sub(triangleMin, extent));
+	if (v128.any_true(f32x4.gt(faceSeparation, zero))) {
+		return false;
+	}
+
+	let edge1 = f32x4.sub(v2, v1);
+	let edge2 = f32x4.sub(v3, v2);
+	let edge3 = f32x4.sub(v1, v3);
+
+	let normal = b3CrossRotatedL<T>(edge1, b3RotateYZXL<T>(edge1), edge2, b3RotateYZXL<T>(edge2));
+	let distance = b3DotRotatedL<T>(normal, v128.shuffle<f32>(v1, v1, 2, 0, 1, 3));
+	let radius = b3DotRotatedL<T>(f32x4.abs(normal), v128.shuffle<f32>(extent, extent, 2, 0, 1, 3));
+	if (Mathf.abs(distance) - radius > 0.0) {
+		return false;
+	}
+
+	let extentYZX = b3RotateYZXL<T>(extent);
+	return !b3EdgeSeparatesL<T>(edge1, f32x4.add(v1, v3), edge3, extent, extentYZX) &&
+		!b3EdgeSeparatesL<T>(edge2, f32x4.add(v1, v2), edge1, extent, extentYZX) &&
+		!b3EdgeSeparatesL<T>(edge3, f32x4.add(v2, v3), edge2, extent, extentYZX);
+}
+
+// b3TestBoundsOverlap of a tree node's bounds, each followed by another field; v128 only
+@inline export function b3TestBoundsOverlapL<T>(min1: usize, max1: usize, min2: T, max2: T): bool {
+	let separation = f32x4.pmax(f32x4.sub(v128.load(min1), max2), f32x4.sub(min2, v128.load(max1)));
+	return (i32x4.bitmask(f32x4.le(separation, f32x4.splat(0.0))) & 7) == 7;
+}
+
 export function b3TestBoundsTriangleOverlap(
   nodeCenter: b3V32,
   nodeExtent: b3V32,
@@ -650,6 +715,16 @@ export function b3TestBoundsTriangleOverlap(
   vertex2: b3V32,
   vertex3: b3V32
 ): bool {
+	if (ASC_FEATURE_SIMD) {
+		return b3TestBoundsTriangleOverlapL<v128>(
+			b3SetL<v128>(nodeCenter.x, nodeCenter.y, nodeCenter.z, 0.0),
+			b3SetL<v128>(nodeExtent.x, nodeExtent.y, nodeExtent.z, 0.0),
+			b3SetL<v128>(vertex1.x, vertex1.y, vertex1.z, 0.0),
+			b3SetL<v128>(vertex2.x, vertex2.y, vertex2.z, 0.0),
+			b3SetL<v128>(vertex3.x, vertex3.y, vertex3.z, 0.0),
+		);
+	}
+
   let two = b3SplatV(2.0);
 
   // Setup triangle
