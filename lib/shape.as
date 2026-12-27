@@ -331,25 +331,26 @@ export function b3CopyShapeInto(copy: b3Shape, shape: b3Shape): void {
 
 // Making this inline made the tree benchmarks faster.
 export function b3GetMeshTriangle(mesh: b3Mesh, triangleIndex: i32): b3Triangle {
+	let vertices = b3GetMeshVertices(mesh.data);
+	let result = b3GetMeshTriangleFeatures(mesh, triangleIndex);
+	result.vertices[0] = b3Mul(mesh.scale, vertices[result.i1]);
+	result.vertices[1] = b3Mul(mesh.scale, vertices[result.i2]);
+	result.vertices[2] = b3Mul(mesh.scale, vertices[result.i3]);
+	return result;
+}
+
+// b3GetMeshTriangle without the vertices
+export function b3GetMeshTriangleFeatures(mesh: b3Mesh, triangleIndex: i32): b3Triangle {
 	if (B3_ASSERT_ENABLED) B3_ASSERT(0 <= triangleIndex && triangleIndex < mesh.data.triangleCount);
 
-	let triangles = b3GetMeshTriangles(mesh.data);
-	let flags = b3GetMeshFlags(mesh.data);
-	let vertices = b3GetMeshVertices(mesh.data);
-
-	let result: b3Triangle;
-	let triangle = triangles[triangleIndex];
-	let triangleFlags: u8 = flags[triangleIndex];
-
+	let triangle = b3GetMeshTriangles(mesh.data)[triangleIndex];
+	let triangleFlags = b3GetMeshFlags(mesh.data)[triangleIndex];
 	let scale = mesh.scale;
 
-	result.vertices[0] = b3Mul(scale, vertices[triangle.index1]);
+	let result: b3Triangle;
 	result.i1 = triangle.index1;
 
 	if (scale.x * scale.y * scale.z < 0.0) {
-		result.vertices[1] = b3Mul(scale, vertices[triangle.index3]);
-		result.vertices[2] = b3Mul(scale, vertices[triangle.index2]);
-
 		result.i2 = triangle.index3;
 		result.i3 = triangle.index2;
 
@@ -359,9 +360,6 @@ export function b3GetMeshTriangle(mesh: b3Mesh, triangleIndex: i32): b3Triangle 
 		result.flags |= (triangleFlags & b3_inverseConcaveEdge2) != 0 ? b3_concaveEdge2 : 0;
 		result.flags |= (triangleFlags & b3_inverseConcaveEdge3) != 0 ? b3_concaveEdge3 : 0;
 	} else {
-		result.vertices[1] = b3Mul(scale, vertices[triangle.index2]);
-		result.vertices[2] = b3Mul(scale, vertices[triangle.index3]);
-
 		result.i2 = triangle.index2;
 		result.i3 = triangle.index3;
 		result.flags = triangleFlags;

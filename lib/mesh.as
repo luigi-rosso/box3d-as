@@ -1946,7 +1946,7 @@ export function b3QueryMesh(mesh: b3Mesh, bounds: b3AABB, fcn: b3MeshQueryFcn): 
 }
 
 // The address of an element, checked, since meshes come from the user
-@inline function b3VertexAddress(vertices: StaticArray<b3Vec3>, index: i32): usize {
+@inline export function b3VertexAddress(vertices: StaticArray<b3Vec3>, index: i32): usize {
 	if (<u32>index >= <u32>vertices.length) {
 		unreachable();
 	}

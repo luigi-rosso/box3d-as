@@ -91,7 +91,7 @@ import {
 } from "./contact";
 import { b3MakeFeatureId } from "./manifold";
 import { b3AllocateManifolds, b3MixFriction, b3MixRestitution, b3World } from "./physics_world";
-import { b3Shape, b3GetMeshTriangle, b3GetShapeMaterials } from "./shape";
+import { b3Shape, b3GetMeshTriangleFeatures, b3GetShapeMaterials } from "./shape";
 import {
 	b3AddW4,
 	b3FloatW4,
@@ -107,6 +107,8 @@ import {
 	b3StoreW4,
 	b3SubW4,
 	b3AddL,
+	b3ColumnsL,
+	b3LoadVec3L,
 	b3MaxL,
 	b3MinL,
 	b3MulL,
@@ -115,10 +117,11 @@ import {
 	b3StoreL,
 	b3StoreRow,
 	b3SubL,
+	b3TransposeL,
 } from "./simd";
 import { b3CTZ32 } from "./ctz";
 import { Q_LOOP, Q_STACK_SIZE } from "./qsort";
-import { B3_MESH_STACK_SIZE, b3QueryMeshVisitor } from "./mesh";
+import { B3_MESH_STACK_SIZE, b3QueryMeshVisitor, b3VertexAddress } from "./mesh";
 import { b3GetHeightFieldTriangle, b3QueryHeightFieldVisitor } from "./height_field";
 import { b3CollideTriangleAndCapsule, b3CollideTriangleAndHull, b3CollideTriangleAndSphere } from "./triangle_manifold";
 
@@ -800,37 +803,51 @@ function b3PrefilterTriangles(
 	for (let baseIndex = 0; baseIndex < triangleCount; baseIndex += 4) {
 		let laneCount = b3MinInt(4, triangleCount - baseIndex);
 
-		let lanes: FixedArray<FixedArray<b3Vec3, 4>, 3>;
-		for (let lane = 0; lane < 4; ++lane) {
-			let index = baseIndex + b3MinInt(lane, laneCount - 1);
-			let triangleIndex = triangleCaches[index].triangleIndex;
-
-			if (meshVertices != null) {
-				let meshTriangle = b3MeshTriangleAt(meshTriangles!, triangleIndex);
-				lanes[0][lane] = b3Mul(meshScale, b3MeshVertexAt(meshVertices, meshTriangle.index1));
-				lanes[1][lane] = b3Mul(meshScale, b3MeshVertexAt(meshVertices, meshFlipped ? meshTriangle.index3 : meshTriangle.index2));
-				lanes[2][lane] = b3Mul(meshScale, b3MeshVertexAt(meshVertices, meshFlipped ? meshTriangle.index2 : meshTriangle.index3));
-			} else {
-				if (B3_ASSERT_ENABLED) B3_ASSERT(shapeA.type == b3_heightShape);
-				let triangle = b3GetHeightFieldTriangle(shapeA.heightField!, triangleIndex);
-				lanes[0][lane] = triangle.vertices[0];
-				lanes[1][lane] = triangle.vertices[1];
-				lanes[2][lane] = triangle.vertices[2];
-			}
-		}
-
 		let keepMask: u32 = (<u32>1 << <u32>laneCount) - 1;
 		if (ASC_FEATURE_SIMD) {
 			// The lane math below on v128 lanes, which notes/containers.md shows exact
-			let v0x = b3TransformLaneL<v128>(cxx.x, cyx.x, czx.x, px.x, lanes[0][0], lanes[0][1], lanes[0][2], lanes[0][3]);
-			let v0y = b3TransformLaneL<v128>(cxy.x, cyy.x, czy.x, py.x, lanes[0][0], lanes[0][1], lanes[0][2], lanes[0][3]);
-			let v0z = b3TransformLaneL<v128>(cxz.x, cyz.x, czz.x, pz.x, lanes[0][0], lanes[0][1], lanes[0][2], lanes[0][3]);
-			let v1x = b3TransformLaneL<v128>(cxx.x, cyx.x, czx.x, px.x, lanes[1][0], lanes[1][1], lanes[1][2], lanes[1][3]);
-			let v1y = b3TransformLaneL<v128>(cxy.x, cyy.x, czy.x, py.x, lanes[1][0], lanes[1][1], lanes[1][2], lanes[1][3]);
-			let v1z = b3TransformLaneL<v128>(cxz.x, cyz.x, czz.x, pz.x, lanes[1][0], lanes[1][1], lanes[1][2], lanes[1][3]);
-			let v2x = b3TransformLaneL<v128>(cxx.x, cyx.x, czx.x, px.x, lanes[2][0], lanes[2][1], lanes[2][2], lanes[2][3]);
-			let v2y = b3TransformLaneL<v128>(cxy.x, cyy.x, czy.x, py.x, lanes[2][0], lanes[2][1], lanes[2][2], lanes[2][3]);
-			let v2z = b3TransformLaneL<v128>(cxz.x, cyz.x, czz.x, pz.x, lanes[2][0], lanes[2][1], lanes[2][2], lanes[2][3]);
+			let last = baseIndex + laneCount - 1;
+			let i0 = triangleCaches[baseIndex].triangleIndex;
+			let i1 = triangleCaches[b3MinInt(baseIndex + 1, last)].triangleIndex;
+			let i2 = triangleCaches[b3MinInt(baseIndex + 2, last)].triangleIndex;
+			let i3 = triangleCaches[b3MinInt(baseIndex + 3, last)].triangleIndex;
+			let a: b3ColumnsL<v128>;
+			let b: b3ColumnsL<v128>;
+			let c: b3ColumnsL<v128>;
+			if (meshVertices != null) {
+				let t0 = b3MeshTriangleAt(meshTriangles!, i0);
+				let t1 = b3MeshTriangleAt(meshTriangles!, i1);
+				let t2 = b3MeshTriangleAt(meshTriangles!, i2);
+				let t3 = b3MeshTriangleAt(meshTriangles!, i3);
+				let scale = b3SetL<v128>(meshScale.x, meshScale.y, meshScale.z, 0.0);
+				a = b3ScaledVerticesL<v128>(meshVertices, scale, t0.index1, t1.index1, t2.index1, t3.index1);
+				b = b3ScaledVerticesL<v128>(meshVertices, scale, t0.index2, t1.index2, t2.index2, t3.index2);
+				c = b3ScaledVerticesL<v128>(meshVertices, scale, t0.index3, t1.index3, t2.index3, t3.index3);
+				if (meshFlipped) {
+					let swap = b;
+					b = c;
+					c = swap;
+				}
+			} else {
+				if (B3_ASSERT_ENABLED) B3_ASSERT(shapeA.type == b3_heightShape);
+				let t0 = b3GetHeightFieldTriangle(shapeA.heightField!, i0);
+				let t1 = b3GetHeightFieldTriangle(shapeA.heightField!, i1);
+				let t2 = b3GetHeightFieldTriangle(shapeA.heightField!, i2);
+				let t3 = b3GetHeightFieldTriangle(shapeA.heightField!, i3);
+				a = b3ColumnsOfL<v128>(t0.vertices[0], t1.vertices[0], t2.vertices[0], t3.vertices[0]);
+				b = b3ColumnsOfL<v128>(t0.vertices[1], t1.vertices[1], t2.vertices[1], t3.vertices[1]);
+				c = b3ColumnsOfL<v128>(t0.vertices[2], t1.vertices[2], t2.vertices[2], t3.vertices[2]);
+			}
+
+			let v0x = b3TransformRowL<v128>(cxx.x, cyx.x, czx.x, px.x, a);
+			let v0y = b3TransformRowL<v128>(cxy.x, cyy.x, czy.x, py.x, a);
+			let v0z = b3TransformRowL<v128>(cxz.x, cyz.x, czz.x, pz.x, a);
+			let v1x = b3TransformRowL<v128>(cxx.x, cyx.x, czx.x, px.x, b);
+			let v1y = b3TransformRowL<v128>(cxy.x, cyy.x, czy.x, py.x, b);
+			let v1z = b3TransformRowL<v128>(cxz.x, cyz.x, czz.x, pz.x, b);
+			let v2x = b3TransformRowL<v128>(cxx.x, cyx.x, czx.x, px.x, c);
+			let v2y = b3TransformRowL<v128>(cxy.x, cyy.x, czy.x, py.x, c);
+			let v2z = b3TransformRowL<v128>(cxz.x, cyz.x, czz.x, pz.x, c);
 
 			if (hullB != null) {
 				let margin = f32x4.splat(marginW.x);
@@ -869,6 +886,25 @@ function b3PrefilterTriangles(
 			b3StoreLanesL(y, 8, v2y);
 			b3StoreLanesL(z, 8, v2z);
 		} else {
+			let lanes: FixedArray<FixedArray<b3Vec3, 4>, 3>;
+			for (let lane = 0; lane < 4; ++lane) {
+				let index = baseIndex + b3MinInt(lane, laneCount - 1);
+				let triangleIndex = triangleCaches[index].triangleIndex;
+
+				if (meshVertices != null) {
+					let meshTriangle = b3MeshTriangleAt(meshTriangles!, triangleIndex);
+					lanes[0][lane] = b3Mul(meshScale, b3MeshVertexAt(meshVertices, meshTriangle.index1));
+					lanes[1][lane] = b3Mul(meshScale, b3MeshVertexAt(meshVertices, meshFlipped ? meshTriangle.index3 : meshTriangle.index2));
+					lanes[2][lane] = b3Mul(meshScale, b3MeshVertexAt(meshVertices, meshFlipped ? meshTriangle.index2 : meshTriangle.index3));
+				} else {
+					if (B3_ASSERT_ENABLED) B3_ASSERT(shapeA.type == b3_heightShape);
+					let triangle = b3GetHeightFieldTriangle(shapeA.heightField!, triangleIndex);
+					lanes[0][lane] = triangle.vertices[0];
+					lanes[1][lane] = triangle.vertices[1];
+					lanes[2][lane] = triangle.vertices[2];
+				}
+			}
+
 			// Transform triangle into the shape frame
 			let vx: FixedArray<b3FloatW4, 3>;
 			let vy: FixedArray<b3FloatW4, 3>;
@@ -932,12 +968,26 @@ function b3PrefilterTriangles(
 	return survivorCount;
 }
 
-// One row of the triangle transform over four lane vertices, ( ( m0 x + m1 y ) + m2 z ) + p as the b3FloatW4 code computes it
-@inline function b3TransformLaneL<T>(m0: f32, m1: f32, m2: f32, p: f32, a: b3Vec3, b: b3Vec3, c: b3Vec3, d: b3Vec3): T {
-	let ax = b3SetL<T>(a.x, b.x, c.x, d.x);
-	let ay = b3SetL<T>(a.y, b.y, c.y, d.y);
-	let az = b3SetL<T>(a.z, b.z, c.z, d.z);
-	return b3AddL(b3AddL(b3AddL(b3MulL(b3SplatL<T>(m0), ax), b3MulL(b3SplatL<T>(m1), ay)), b3MulL(b3SplatL<T>(m2), az)), b3SplatL<T>(p));
+// One row of the triangle transform over four vertices, ( ( m0 x + m1 y ) + m2 z ) + p as the b3FloatW4 code computes it
+@inline function b3TransformRowL<T>(m0: f32, m1: f32, m2: f32, p: f32, v: b3ColumnsL<T>): T {
+	return b3AddL(b3AddL(b3AddL(b3MulL(b3SplatL<T>(m0), v.c0), b3MulL(b3SplatL<T>(m1), v.c1)), b3MulL(b3SplatL<T>(m2), v.c2)), b3SplatL<T>(p));
+}
+
+@inline function b3ScaledVerticesL<T>(vertices: StaticArray<b3Vec3>, scale: T, i0: i32, i1: i32, i2: i32, i3: i32): b3ColumnsL<T> {
+	return b3TransposeL<T>(
+		b3MulL(scale, b3LoadVec3L<T>(b3VertexAddress(vertices, i0))),
+		b3MulL(scale, b3LoadVec3L<T>(b3VertexAddress(vertices, i1))),
+		b3MulL(scale, b3LoadVec3L<T>(b3VertexAddress(vertices, i2))),
+		b3MulL(scale, b3LoadVec3L<T>(b3VertexAddress(vertices, i3))),
+	);
+}
+
+@inline function b3ColumnsOfL<T>(a: b3Vec3, b: b3Vec3, c: b3Vec3, d: b3Vec3): b3ColumnsL<T> {
+	let v: b3ColumnsL<T>;
+	v.c0 = b3SetL<T>(a.x, b.x, c.x, d.x);
+	v.c1 = b3SetL<T>(a.y, b.y, c.y, d.y);
+	v.c2 = b3SetL<T>(a.z, b.z, c.z, d.z);
+	return v;
 }
 
 // b3StoreW4 of a v128 row into the lane scratch, which has room for three rows
@@ -1081,7 +1131,7 @@ export function b3ComputeMeshManifoldsAt(
 
 		let triangle: b3Triangle;
 		if (shapeA.type == b3_meshShape) {
-			triangle = b3GetMeshTriangle(shapeA.mesh!, triangleIndex);
+			triangle = b3GetMeshTriangleFeatures(shapeA.mesh!, triangleIndex);
 		} else {
 			if (B3_ASSERT_ENABLED) B3_ASSERT(shapeA.type == b3_heightShape);
 			triangle = b3GetHeightFieldTriangle(shapeA.heightField!, triangleIndex);
