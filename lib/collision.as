@@ -535,6 +535,16 @@ function b3AlignUp8i(x: i32): i32 {
 	return (x + 7) & ~7;
 }
 
+// Up to four side planes of a hull face, with the edge of each. Not in C.
+export struct b3HullSideGroup {
+	normalX: FixedArray<f32, 4>;
+	normalY: FixedArray<f32, 4>;
+	normalZ: FixedArray<f32, 4>;
+	offset: FixedArray<f32, 4>;
+	edges: FixedArray<i32, 4>;
+	mask: i32 = 0;
+}
+
 /// A convex hull.
 /// C hangs the arrays off the end of the struct at byte offsets. Here each section is its own
 /// array; the offset and byteCount fields keep the values C computes.
@@ -625,6 +635,11 @@ export class b3HullData {
 
 	/// edgeCount / 2 entries
 	edgeCosines: StaticArray<f32>;
+
+	// Not in C, filled by b3UpdateHullSides. The groups of face i are sideStarts[i] up to sideStarts[i + 1].
+	edgeDirections: StaticArray<b3Vec3> = new StaticArray<b3Vec3>(0);
+	sideStarts: StaticArray<i32> = new StaticArray<i32>(0);
+	sideGroups: StaticArray<b3HullSideGroup> = new StaticArray<b3HullSideGroup>(0);
 
 	/// Allocates every section and sets the counts, offsets and byteCount the way b3CreateHull does.
 	constructor(vertexCount: i32 = 0, edgeCount: i32 = 0, faceCount: i32 = 0) {

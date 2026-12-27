@@ -4,6 +4,7 @@
 // snapshot blob made once until the shapes change, and each step serializes the contacts' state, their body sims
 // and shape bounds, then copies the updated state back. A worker keeps the shapes it decoded from step to step.
 
+import { b3UpdateHullSides } from "./hull_sides";
 import { Blob, SharedRegion } from "rive/shared";
 
 import { b3GetLengthUnitsPerMeter, b3SetLengthUnitsPerMeter } from "./core";
@@ -476,6 +477,7 @@ function b3DecodeHull(cache: b3LaneShapeCache, g: i32): b3HullData {
 	at = b3ReadSection(base, at + 4, hull.soaNormals, sizeof<f32>());
 	hull.edgeCosines = new StaticArray<f32>(b3ReadI32(base, at));
 	b3ReadSection(base, at + 4, hull.edgeCosines, sizeof<f32>());
+	b3UpdateHullSides(hull);
 	cache.slots[g] = cache.hulls.length;
 	cache.hulls.push(hull);
 	return hull;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // AnimaScript port of src/convex_manifold.c and src/convex_manifold_wide.inl (width 4)
 
+import { b3ClipPolygonToSides, b3FindCuttingSides, b3GetSidePlane } from "./hull_sides";
 import { B3_ASSERT, B3_ASSERT_ENABLED, B3_NULL_INDEX, FLT_EPSILON, FLT_MAX, FLT_MIN } from "./core";
 import {
 	B3_LINEAR_SLOP,
@@ -53,7 +54,7 @@ import {
 	b3Vec3,
 	b3Vec3_zero,
 } from "./math_functions";
-import { b3ArbitraryPerp, b3IsWithinSegments, b3MakePlaneFromNormalAndPoint, b3PlaneSeparation } from "./math_internal";
+import { b3ArbitraryPerp, b3IsWithinSegments, b3PlaneSeparation } from "./math_internal";
 import {
 	b3Capsule,
 	b3DistanceInput,
@@ -83,7 +84,6 @@ import { b3FindHullSupportFace, b3FindHullSupportVertex, b3GetHullSoaStride } fr
 import {
 	B3_MAX_CLIP_POINTS,
 	b3AxisQuery,
-	b3ClipPolygon,
 	b3ClipVertex,
 	b3FeaturePair_single,
 	b3FindIncidentFace,
@@ -235,34 +235,18 @@ function b3ClipSegment(segment: StaticArray<b3ClipVertex>, plane: b3Plane): i32 
 }
 
 function b3ClipSegmentToHullFace(segment: StaticArray<b3ClipVertex>, hull: b3HullData, refFace: i32): i32 {
-	let faces = b3GetHullFaces(hull);
-	let planes = b3GetHullPlanes(hull);
-	let edges = b3GetHullEdges(hull);
-	let points = b3GetHullPoints(hull);
-
-	let refPlane = planes[refFace];
-
-	let faceEdge = <i32>faces[refFace].edge;
-
-	let edgeIndex = faceEdge;
-
-	do {
-		let edge = edges[edgeIndex];
-		let nextEdgeIndex = <i32>edge.next;
-		let next = edges[nextEdgeIndex];
-
-		let vertex1 = points[edge.origin];
-		let vertex2 = points[next.origin];
-		let tangent = b3Normalize(b3Sub(vertex2, vertex1));
-		let binormal = b3Cross(tangent, refPlane.normal);
-
-		let pointCount = b3ClipSegment(segment, b3MakePlaneFromNormalAndPoint(binormal, vertex1));
-		if (pointCount < 2) {
-			return 0;
+	let groups = hull.sideGroups;
+	let groupEnd = hull.sideStarts[refFace + 1];
+	for (let i = hull.sideStarts[refFace]; i < groupEnd; ++i) {
+		let sides = b3FindCuttingSides(segment, 2, groups, i);
+		while (sides != 0) {
+			let side = ctz(sides);
+			if (b3ClipSegment(segment, b3GetSidePlane(groups, 4 * i + side)) < 2) {
+				return 0;
+			}
+			sides = b3FindCuttingSides(segment, 2, groups, i) & (-2 << side);
 		}
-
-		edgeIndex = nextEdgeIndex;
-	} while (edgeIndex != faceEdge);
+	}
 
 	return 2;
 }
@@ -1195,10 +1179,7 @@ function b3BuildFaceAContact(
 	let scratch = s_convexScratch[workerIndex];
 	if (B3_ASSERT_ENABLED) B3_ASSERT(capacity > 0);
 
-	let facesA = b3GetHullFaces(hullA);
-	let edgesA = b3GetHullEdges(hullA);
 	let planesA = b3GetHullPlanes(hullA);
-	let pointsA = b3GetHullPoints(hullA);
 
 	// Reference face
 	let refFace = query.indexA;
@@ -1213,36 +1194,16 @@ function b3BuildFaceAContact(
 
 	// Clip incident face against side planes of reference face
 	let input = scratch.clipBuffer1;
-	let output = scratch.clipBuffer2;
 
-	let faceEdge = <i32>facesA[refFace].edge;
-	let edgeIndex = faceEdge;
+	let sideStart = hullA.sideStarts[refFace];
+	let sideEnd = hullA.sideStarts[refFace + 1];
+	pointCount = b3ClipPolygonToSides(input, scratch.clipBuffer2, pointCount, hullA.sideGroups, sideStart, sideEnd, refPlane, 3);
+	if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= B3_MAX_CLIP_POINTS);
 
-	do {
-		let edge = edgesA[edgeIndex];
-		let nextEdgeIndex = <i32>edge.next;
-		let next = edgesA[nextEdgeIndex];
-		let vertex1 = pointsA[edge.origin];
-		let vertex2 = pointsA[next.origin];
-		let tangent = b3Normalize(b3Sub(vertex2, vertex1));
-		let binormal = b3Cross(tangent, refPlane.normal);
-
-		let clipPlane = b3MakePlaneFromNormalAndPoint(binormal, vertex1);
-
-		pointCount = b3ClipPolygon(output, input, pointCount, clipPlane, edgeIndex, refPlane);
-		if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= B3_MAX_CLIP_POINTS);
-
-		let swap = output;
-		output = input;
-		input = swap;
-
-		if (pointCount < 3) {
-			cache = b3SATCache();
-			return false;
-		}
-
-		edgeIndex = nextEdgeIndex;
-	} while (edgeIndex != faceEdge);
+	if (pointCount < 3) {
+		cache = b3SATCache();
+		return false;
+	}
 
 	pointCount = b3MinInt(pointCount, B3_MAX_CLIP_POINTS);
 

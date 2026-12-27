@@ -3,13 +3,12 @@
 // AnimaScript port of src/manifold.c
 
 import { B3_ASSERT, B3_ASSERT_ENABLED, FLT_MAX, UINT8_MAX } from "./core";
-import { b3AbsFloat, b3Dot, b3MulAdd, b3Normalize, b3Plane, b3Sub, b3Vec3 } from "./math_functions";
+import { b3AbsFloat, b3Dot, b3MulAdd, b3Plane, b3Sub, b3Vec3 } from "./math_functions";
 import { b3PlaneSeparation } from "./math_internal";
 import {
 	b3FeaturePair,
 	b3GetHullEdges,
 	b3GetHullPlanes,
-	b3GetHullPoints,
 	b3GetHullVertices,
 	b3HullData,
 	b3SeparatingFeature,
@@ -80,7 +79,7 @@ export function b3FindIncidentFace(hull: b3HullData, refNormal: b3Vec3, vertexIn
 	let vertices = b3GetHullVertices(hull);
 	let edges = b3GetHullEdges(hull);
 	let planes = b3GetHullPlanes(hull);
-	let points = b3GetHullPoints(hull);
+	let directions = hull.edgeDirections;
 
 	let minEdgeIndex = -1;
 	let minEdgeProjection = FLT_MAX;
@@ -89,15 +88,11 @@ export function b3FindIncidentFace(hull: b3HullData, refNormal: b3Vec3, vertexIn
 
 	let edgeIndex = vertexEdge;
 	let edge = edges[edgeIndex];
-	let edgeOrigin = points[edge.origin];
 	if (B3_ASSERT_ENABLED) B3_ASSERT(<i32>edge.origin == vertexIndex);
 
 	do {
 		let twin = edges[edge.twin];
-		let twinOrigin = points[twin.origin];
-
-		let axis = b3Normalize(b3Sub(twinOrigin, edgeOrigin));
-		let edgeProjection = b3AbsFloat(b3Dot(axis, refNormal));
+		let edgeProjection = b3AbsFloat(b3Dot(directions[edgeIndex], refNormal));
 		if (edgeProjection < minEdgeProjection) {
 			minEdgeIndex = edgeIndex;
 			minEdgeProjection = edgeProjection;

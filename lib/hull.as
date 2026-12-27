@@ -4,6 +4,7 @@
 
 // Dirk Gregorius contributed portions of this code
 
+import { b3UpdateHullSides } from "./hull_sides";
 import {
 	B3_ASSERT,
 	B3_ASSERT_ENABLED,
@@ -2227,6 +2228,7 @@ export function b3CreateHull(points: StaticArray<b3Vec3>, pointCount: i32, maxVe
 	}
 
 	b3UpdateHullEdgeCosines(hull);
+	b3UpdateHullSides(hull);
 
 	b3UpdateHullBounds(hull);
 	let success = b3UpdateHullBulkProperties(hull);
@@ -2274,6 +2276,9 @@ function b3CopyHullData(hull: b3HullData): b3HullData {
 	for (let i = 0; i < hull.soaVertices.length; ++i) clone.soaVertices[i] = hull.soaVertices[i];
 	for (let i = 0; i < hull.soaNormals.length; ++i) clone.soaNormals[i] = hull.soaNormals[i];
 	for (let i = 0; i < hull.edgeCosines.length; ++i) clone.edgeCosines[i] = hull.edgeCosines[i];
+	clone.edgeDirections = hull.edgeDirections;
+	clone.sideStarts = hull.sideStarts;
+	clone.sideGroups = hull.sideGroups;
 	return clone;
 }
 
@@ -2718,6 +2723,7 @@ export function b3CloneAndTransformHull(original: b3HullData?, transform: b3Tran
 	}
 
 	b3UpdateHullEdgeCosines(hull);
+	b3UpdateHullSides(hull);
 
 	b3UpdateHullBounds(hull);
 	let success = b3UpdateHullBulkProperties(hull);
@@ -3024,6 +3030,8 @@ export function b3MakeTransformedBoxHull(hx: f32, hy: f32, hz: f32, transform: b
 	n[15] = 0.0;
 	n[22] = 0.0;
 	n[23] = 0.0;
+
+	b3UpdateHullSides(base);
 
 	// Must ensure the hash is 0 so it doesn't contribute to itself.
 	base.hash = 0;

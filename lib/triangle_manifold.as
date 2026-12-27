@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // AnimaScript port of src/triangle_manifold.c
 
+import { b3ClipPolygonToSides, b3SetSidePlane } from "./hull_sides";
+import { b3HullSideGroup } from "./collision";
 import { B3_ASSERT, B3_ASSERT_ENABLED, B3_NULL_INDEX, FLT_EPSILON, FLT_MAX, FLT_MIN, b3AtomicInt } from "./core";
 import { B3_LINEAR_SLOP, B3_MAX_HULL_VERTICES, B3_MAX_WORKERS, B3_SPECULATIVE_DISTANCE } from "./constants";
 import {
@@ -63,7 +65,6 @@ import { b3ShapeDistance } from "./distance";
 import { b3FindHullSupportVertex } from "./hull";
 import {
 	B3_MAX_CLIP_POINTS,
-	b3ClipPolygon,
 	b3ClipVertex,
 	b3FeaturePair_single,
 	b3FindIncidentFace,
@@ -102,6 +103,7 @@ const s_edgeFeatures: StaticArray<b3TriangleFeature> = [b3_featureEdge1, b3_feat
 // Scratch for the C stack buffers, one set per worker since parallel parts collide at once. b3CollideHullFace shares
 // the larger pair, its 64 entries in C can overflow.
 class b3TriangleScratch {
+	triangleSides: StaticArray<b3HullSideGroup> = new StaticArray<b3HullSideGroup>(1);
 	segment: StaticArray<b3ClipVertex> = new StaticArray<b3ClipVertex>(2);
 	clipBuffer1: StaticArray<b3ClipVertex> = new StaticArray<b3ClipVertex>(2 * B3_MAX_CLIP_POINTS);
 	clipBuffer2: StaticArray<b3ClipVertex> = new StaticArray<b3ClipVertex>(2 * B3_MAX_CLIP_POINTS);
@@ -758,10 +760,7 @@ function b3CollideHullFace(
 	let scratch = s_triangleScratch[workerIndex];
 	manifold.pointCount = 0;
 
-	let hullFaces = b3GetHullFaces(hull);
-	let hullEdges = b3GetHullEdges(hull);
 	let hullPlanes = b3GetHullPlanes(hull);
-	let hullPoints = b3GetHullPoints(hull);
 
 	// Reference hull face
 	let refPlane = hullPlanes[query.indexB];
@@ -786,37 +785,17 @@ function b3CollideHullFace(
 
 	// Clip triangle face against side planes of reference face
 	let input = buffer1;
-	let output = buffer2;
 
-	let faceEdge = <i32>hullFaces[query.indexB].edge;
-	let edgeIndex = faceEdge;
+	let sideStart = hull.sideStarts[query.indexB];
+	let sideEnd = hull.sideStarts[query.indexB + 1];
+	pointCount = b3ClipPolygonToSides(input, buffer2, pointCount, hull.sideGroups, sideStart, sideEnd, refPlane, 3);
+	if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= B3_MAX_CLIP_POINTS);
 
-	do {
-		let edge = hullEdges[edgeIndex];
-		let nextEdgeIndex = <i32>edge.next;
-		let next = hullEdges[nextEdgeIndex];
-		let vertex1 = hullPoints[edge.origin];
-		let vertex2 = hullPoints[next.origin];
-		let tangent = b3Normalize(b3Sub(vertex2, vertex1));
-		let binormal = b3Cross(tangent, refPlane.normal);
-
-		let clipPlane = b3MakePlaneFromNormalAndPoint(binormal, vertex1);
-
-		pointCount = b3ClipPolygon(output, input, pointCount, clipPlane, edgeIndex, refPlane);
-		if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= B3_MAX_CLIP_POINTS);
-
-		if (pointCount < 3) {
-			// Using a stale cache
-			cache = b3SATCache();
-			return query.separation;
-		}
-
-		// Swap buffers, output becomes input for the next clipping plane
-		let swap = output;
-		output = input;
-		input = swap;
-		edgeIndex = nextEdgeIndex;
-	} while (edgeIndex != faceEdge);
+	if (pointCount < 3) {
+		// Using a stale cache
+		cache = b3SATCache();
+		return query.separation;
+	}
 
 	pointCount = b3MinInt(pointCount, pointCapacity);
 	let minSeparation = FLT_MAX;
@@ -908,7 +887,6 @@ function b3CollideTriangleFace(
 
 	// Clip incident face against side planes of reference face (triangle)
 	let input = buffer1;
-	let output = buffer2;
 
 	let trianglePoints: FixedArray<b3Vec3, 3>;
 	trianglePoints[0] = triangle.v1;
@@ -919,19 +897,13 @@ function b3CollideTriangleFace(
 	triangleEdges[1] = triangle.e2;
 	triangleEdges[2] = triangle.e3;
 
-	for (let i = 0; i < 3 && pointCount > 0; ++i) {
-		let sideNormal = b3Cross(triangleEdges[i], refPlane.normal);
-		sideNormal = b3Normalize(sideNormal);
-
-		let clipPlane = b3MakePlaneFromNormalAndPoint(sideNormal, trianglePoints[i]);
-
-		pointCount = b3ClipPolygon(output, input, pointCount, clipPlane, i, refPlane);
-		if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= 2 * B3_MAX_CLIP_POINTS);
-
-		let swap = output;
-		output = input;
-		input = swap;
+	let sides = scratch.triangleSides;
+	for (let i = 0; i < 3; ++i) {
+		let sideNormal = b3Normalize(b3Cross(triangleEdges[i], refPlane.normal));
+		b3SetSidePlane(sides, i, b3MakePlaneFromNormalAndPoint(sideNormal, trianglePoints[i]), i);
 	}
+	pointCount = b3ClipPolygonToSides(input, buffer2, pointCount, sides, 0, 1, refPlane, 1);
+	if (B3_ASSERT_ENABLED) B3_ASSERT(pointCount <= 2 * B3_MAX_CLIP_POINTS);
 
 	if (pointCount == 0) {
 		// Triangle face clipped away. Invalidate cache.
