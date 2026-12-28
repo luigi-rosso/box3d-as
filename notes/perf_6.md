@@ -8,23 +8,26 @@ github.com/Joseluk/bbox3d, so parts of the solver no longer mirror the C.
 
 ## Where it stands
 
-Script thread cycles per step, ours over native. "Now" is the median of three rounds. Read differences
-under 3% as noise.
+Script thread cycles per step, ours over native. The two right columns are medians of three rounds.
 
-| scene | before | now |
-|---|---|---|
-| joint_grid | 1.45 | 0.42 |
-| rain | 1.13 | 0.58 |
-| chains | 1.16 | 0.74 |
-| plank_pile | 0.97 | 0.94 |
-| village | 1.11 | 1.00 |
-| large_pyramid | 1.09 | 0.92 |
-| capsule_mesh | 1.11 | 0.98 |
-| card_house | 1.15 | 1.03 |
-| mesh_drop | 1.15 | 0.85 |
-| many_bodies | 1.04 | 0.95 |
-| heightfield | 1.14 | 1.06 |
-| bullets | 1.30 | 1.25 |
+| scene | before | before collision work | now |
+|---|---|---|---|
+| joint_grid | 1.45 | 0.42 | 0.42 |
+| rain | 1.13 | 0.62 | 0.62 |
+| chains | 1.16 | 0.74 | 0.74 |
+| plank_pile | 0.97 | 0.94 | 0.94 |
+| village | 1.11 | 0.99 | 0.98 |
+| large_pyramid | 1.09 | 0.95 | 0.97 |
+| capsule_mesh | 1.11 | 1.00 | 0.98 |
+| card_house | 1.15 | 1.06 | 1.05 |
+| mesh_drop | 1.15 | 1.03 | 0.98 |
+| many_bodies | 1.04 | 0.88 | 0.86 |
+| heightfield | 1.14 | 1.06 | 1.04 |
+| bullets | 1.30 | 1.26 | 1.21 |
+
+Measured 2026-12-27 with other work running, so read differences under 5% as noise. The middle column is 96a0342.
+An earlier table had mesh_drop at 0.85 for that commit, which did not repeat. Steps timed: large_pyramid and joint_grid
+60, many_bodies 40, village 80, plank_pile and mesh_drop 100, rain 150, the rest 300.
 
 "Before" is bd5f57f for joint_grid, rain, plank_pile, large_pyramid and card_house, and f913235, which already had
 the first three changes below, for the rest.
