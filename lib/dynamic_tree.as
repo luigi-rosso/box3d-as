@@ -47,10 +47,10 @@ import {
 	b3LoadAABBV,
 	b3LoadV,
 	b3OverlapNode,
-	b3StoreAABBV,
 	b3SubV,
 	b3TestBoundsRayOverlap,
-	b3UnionPairV,
+	b3RefitNodeAt,
+	b3SetLoadL,
 	b3UnionV,
 } from "./simd";
 
@@ -306,18 +306,21 @@ function b3FreeProxy(tree: b3DynamicTree, proxyId: i32): void {
 	return b3IsLeaf(node) ? 0 : node.heightOrShapeIndex;
 }
 
-// The internal node above a children pair
-function b3MakeInternalNode(nodes: StaticArray<b3TreeNode>, pair: i32): b3TreeNode {
+@inline function b3NodeAddress(nodes: StaticArray<b3TreeNode>, index: i32): usize {
+	return changetype<usize>(nodes) + <usize>index * sizeof<b3TreeNode>();
+}
+
+// Makes a node the internal node above a children pair
+function b3SetInternalNode(nodes: StaticArray<b3TreeNode>, nodeIndex: i32, pair: i32): void {
 	let flags1 = nodes[pair].flagIndex;
 	let flags2 = nodes[pair + 1].flagIndex;
 	let height1 = (flags1 & B3_LEAF_NODE) == B3_LEAF_NODE ? 0 : nodes[pair].heightOrShapeIndex;
 	let height2 = (flags2 & B3_LEAF_NODE) == B3_LEAF_NODE ? 0 : nodes[pair + 1].heightOrShapeIndex;
 
-	let node = b3TreeNode();
-	node.aabb = b3UnionPairV(nodes, pair);
+	ref node = nodes[nodeIndex];
+	b3RefitNodeAt(b3NodeAddress(nodes, nodeIndex), b3NodeAddress(nodes, pair), true);
 	node.flagIndex = <u32>pair | ((flags1 | flags2) & B3_MOVED_NODE);
 	node.heightOrShapeIndex = 1 + b3MaxInt(height1, height2);
-	return node;
 }
 
 function b3MakeLeafNode(aabb: b3AABB, proxyId: i32, userData: u64, moved: bool): b3TreeNode {
@@ -501,7 +504,7 @@ function b3SwapNodes(tree: b3DynamicTree, iDown: i32, iUp: i32): void {
 
 	// The sibling of the node that went down holds a different subtree now
 	let iC = iDown ^ 1;
-	nodes[iC] = b3MakeInternalNode(nodes, b3GetLeftChild(nodes[iC]));
+	b3SetInternalNode(nodes, iC, b3GetLeftChild(nodes[iC]));
 }
 
 // Perform a left or right rotation if node A is imbalanced.
@@ -600,7 +603,7 @@ function b3InsertLeaf(tree: b3DynamicTree, aabb: b3AABB, proxyId: i32, moved: bo
 	b3LinkChildren(tree, pair);
 	tree.proxies[proxyId].node = pair + 1;
 
-	nodes[sibling] = b3MakeInternalNode(nodes, pair);
+	b3SetInternalNode(nodes, sibling, pair);
 
 	if (b3IsNodeOrdered(nodes, sibling) == false || b3IsNodeOrdered(nodes, pair) == false) {
 		tree.dfsOrdered = false;
@@ -613,7 +616,7 @@ function b3InsertLeaf(tree: b3DynamicTree, aabb: b3AABB, proxyId: i32, moved: bo
 			b3RotateNodes(tree, index);
 		}
 
-		nodes[index] = b3MakeInternalNode(nodes, b3GetLeftChild(nodes[index]));
+		b3SetInternalNode(nodes, index, b3GetLeftChild(nodes[index]));
 		index = parents[index];
 	}
 }
@@ -641,7 +644,7 @@ function b3RemoveLeaf(tree: b3DynamicTree, proxyId: i32): void {
 	// Update ancestors.
 	let index = parents[parent];
 	while (index != B3_NULL_INDEX) {
-		nodes[index] = b3MakeInternalNode(nodes, b3GetLeftChild(nodes[index]));
+		b3SetInternalNode(nodes, index, b3GetLeftChild(nodes[index]));
 		index = parents[index];
 	}
 }
@@ -1715,7 +1718,17 @@ function b3PartitionAxis(leaves: usize, below: StaticArray<u64>, count: i32, axi
 	for (let word = 0; word < wordCount; ++word) {
 		let bits: u64 = 0;
 		let bitCount = b3MinInt(count - 64 * word, 64);
-		for (let i = 0; i < bitCount; ++i) {
+		let i = 0;
+		if (ASC_FEATURE_SIMD) {
+			let pivots = f32x4.splat(pivot);
+			for (; i + 4 <= bitCount; i += 4) {
+				let size = sizeof<b3RebuildLeaf>();
+				let values = b3SetLoadL<v128>(p, p + size, p + 2 * size, p + 3 * size);
+				bits |= <u64>i32x4.bitmask(f32x4.lt(values, pivots)) << <u64>i;
+				p += 4 * sizeof<b3RebuildLeaf>();
+			}
+		}
+		for (; i < bitCount; ++i) {
 			bits |= <u64>(load<f32>(p) < pivot ? 1 : 0) << <u64>i;
 			p += sizeof<b3RebuildLeaf>();
 		}
@@ -1745,12 +1758,12 @@ function b3PartitionAxis(leaves: usize, below: StaticArray<u64>, count: i32, axi
 			rightWord -= 1;
 			right = below[rightWord];
 		}
-		let bit = 63 - clz<u64>(right);
+		let bit = 63 - <i32>clz<u64>(right);
 		left &= left - 1;
-		right ^= <u64>1 << bit;
+		right ^= <u64>1 << <u64>bit;
 		b3SwapLeaves(
 			leaves + <usize>i * sizeof<b3RebuildLeaf>(),
-			leaves + <usize>(64 * rightWord + <i32>bit) * sizeof<b3RebuildLeaf>()
+			leaves + <usize>(64 * rightWord + bit) * sizeof<b3RebuildLeaf>()
 		);
 	}
 	return middle;
@@ -1912,7 +1925,7 @@ function b3BuildTree(tree: b3DynamicTree, leafCount: i32, flagMask: u32): void {
 
 		if (item.childCount == 2) {
 			// Both children written, so the parent node can be finalized.
-			nodes[item.nodeIndex] = b3MakeInternalNode(nodes, item.pair);
+			b3SetInternalNode(nodes, item.nodeIndex, item.pair);
 			if (top == 0) {
 				break;
 			}
@@ -2268,7 +2281,7 @@ export function b3DynamicTree_Refit(tree: b3DynamicTree): void {
 		let children2 = refit2 ? <i32>(flags2 & B3_NODE_INDEX_MASK) : pair;
 
 		// Conditionally store the union.
-		b3StoreAABBV(nodes[pair].aabb, b3UnionPairV(nodes, children1), refit1);
-		b3StoreAABBV(nodes[pair + 1].aabb, b3UnionPairV(nodes, children2), refit2);
+		b3RefitNodeAt(b3NodeAddress(nodes, pair), b3NodeAddress(nodes, children1), refit1);
+		b3RefitNodeAt(b3NodeAddress(nodes, pair + 1), b3NodeAddress(nodes, children2), refit2);
 	}
 }

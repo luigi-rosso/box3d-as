@@ -41,7 +41,6 @@ import {
 	b3HasTreeMoved,
 	b3IsLeaf,
 	b3NeedsRebuild,
-	b3TreeView_Query,
 } from "./dynamic_tree";
 import { b3ContainsPair, b3ContainsShapePair, b3PairSet } from "./pair_set";
 import { B3_CHILD_MASK, B3_SHAPE_MASK, b3ShapePairKey } from "./table";
@@ -60,7 +59,6 @@ import { b3OverlapNodesAt, b3OverlapV } from "./simd";
 import { Q_LOOP } from "./qsort";
 import { b3Array_Resize } from "./container";
 import { b3GetBodyTransform, b3ShouldBodiesCollide } from "./body";
-import { b3GetCompoundTreeView } from "./compound";
 import { b3CreateContact } from "./contact";
 import { b3ParallelFor } from "./parallel_for";
 import { b3World } from "./physics_world";
@@ -319,43 +317,28 @@ class b3CompoundPairContext {
 	compoundShapeId: i32 = 0;
 	otherShapeId: i32 = 0;
 
-	// b3CompoundChildCallback for a parallel part, called directly
+	// C's b3CompoundChildCallback
 	visit(_proxyId: i32, userData: u64): bool {
 		let childIndex = <i32>userData;
 
 		let key = b3ShapePairKey(this.compoundShapeId, this.otherShapeId, childIndex);
 		if (b3ContainsPair(this.pairSet!, key) == false) {
-			b3AddParallelKey(this.pairContext!, key);
+			b3AddPairKey(this.pairContext!, key);
 		}
 
 		return true;
 	}
 }
 
-@inline function b3AddParallelKey(context: b3PairContext, key: u64): void {
-	if (context.parallelKeyCount < context.parallelKeys.length) {
+@inline function b3AddPairKey(context: b3PairContext, key: u64): void {
+	if (!Parallel.inPart()) {
+		context.pairKeys.push(key);
+	} else if (context.parallelKeyCount < context.parallelKeys.length) {
 		context.parallelKeys[context.parallelKeyCount] = key;
 		context.parallelKeyCount += 1;
 	} else {
 		context.overflow = true;
 	}
-}
-
-const s_compoundPairContext = new b3CompoundPairContext();
-
-function b3CompoundChildTreeCallback(proxyId: i32, userData: u64): bool {
-	return b3CompoundChildCallback(proxyId, userData, s_compoundPairContext);
-}
-
-function b3CompoundChildCallback(_proxyId: i32, userData: u64, compoundContext: b3CompoundPairContext): bool {
-	let childIndex = <i32>userData;
-
-	let key = b3ShapePairKey(compoundContext.compoundShapeId, compoundContext.otherShapeId, childIndex);
-	if (b3ContainsPair(compoundContext.pairSet!, key) == false) {
-		compoundContext.pairContext!.pairKeys.push(key);
-	}
-
-	return true;
 }
 
 // One of the two shapes is a compound, so the pair becomes one pair per overlapping child. The
@@ -378,36 +361,27 @@ function b3EmitCompoundPairs(context: b3PairContext, compoundShapeId: i32, other
 	// A parallel part's context already points at its pair context and the pair set
 	let compoundContext = context.compoundContext;
 	if (!Parallel.inPart()) {
-		compoundContext = s_compoundPairContext;
 		compoundContext.pairContext = context;
 		compoundContext.pairSet = world.broadPhase.pairSet;
 	}
 	compoundContext.compoundShapeId = compoundShapeId;
 	compoundContext.otherShapeId = otherShapeId;
 
-	if (Parallel.inPart()) {
-		let startCount = context.parallelKeyCount;
-		b3QueryNodesVisitor<b3CompoundPairContext>(
-			compoundShape.compound!.nodes,
-			localAABB,
-			B3_DEFAULT_MASK_BITS,
-			false,
-			compoundContext,
-			context.compoundStack,
-		);
+	let startCount = Parallel.inPart() ? context.parallelKeyCount : context.pairKeys.length;
+	b3QueryNodesVisitor<b3CompoundPairContext>(
+		compoundShape.compound!.nodes,
+		localAABB,
+		B3_DEFAULT_MASK_BITS,
+		false,
+		compoundContext,
+		context.compoundStack,
+	);
 
+	if (Parallel.inPart()) {
 		if (context.parallelKeyCount > startCount && b3ShouldCreatePair(world, compoundShapeId, otherShapeId) == false) {
 			context.parallelKeyCount = startCount;
 		}
-		return;
-	}
-
-	let startCount = context.pairKeys.length;
-
-	let view = b3GetCompoundTreeView(compoundShape.compound!);
-	b3TreeView_Query(view, localAABB, B3_DEFAULT_MASK_BITS, false, b3CompoundChildTreeCallback);
-
-	if (context.pairKeys.length > startCount && b3ShouldCreatePair(world, compoundShapeId, otherShapeId) == false) {
+	} else if (context.pairKeys.length > startCount && b3ShouldCreatePair(world, compoundShapeId, otherShapeId) == false) {
 		b3Array_Resize(context.pairKeys, startCount);
 	}
 }
@@ -464,11 +438,7 @@ function b3FlushCandidatePairs(context: b3PairContext): void {
 		if (b3ShouldCreatePair(world, candidates[i].shapeIdA, candidates[i].shapeIdB)) {
 			// The pair passed the gauntlet. A new contact will be created.
 			let key = b3ShapePairKey(candidates[i].shapeIdA, candidates[i].shapeIdB, 0);
-			if (Parallel.inPart()) {
-				b3AddParallelKey(context, key);
-			} else {
-				context.pairKeys.push(key);
-			}
+			b3AddPairKey(context, key);
 		}
 	}
 }

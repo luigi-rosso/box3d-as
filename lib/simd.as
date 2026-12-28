@@ -305,6 +305,21 @@ export type b3AABBV = b3AABB;
   return b3AABB_Union(nodes[pair].aabb, nodes[pair + 1].aabb);
 }
 
+// Gives the node at an address the bounds of the pair at another, when the condition holds. The flags after a node's box
+// share its last vector and are kept.
+@inline export function b3RefitNodeAt(node: usize, pair: usize, condition: bool): void {
+	if (ASC_FEATURE_SIMD) {
+		let mask = i32x4.splat(condition ? -1 : 0);
+		let oldUpper = v128.load(node + 12);
+		let lower = f32x4.pmin(v128.load(pair + 32), v128.load(pair));
+		let upper = f32x4.pmax(v128.load(pair + 44), v128.load(pair + 12));
+		v128.store(node, v128.bitselect(lower, v128.load(node), mask));
+		v128.store(node + 12, v128.bitselect(upper, oldUpper, i32x4.replace_lane(mask, 3, 0)));
+	} else if (condition) {
+		store<b3AABB>(node, b3AABB_Union(load<b3AABB>(pair), load<b3AABB>(pair + 32)));
+	}
+}
+
 @inline export function b3StoreAABBV(
   aabb: ref b3AABB,
   value: b3AABBV,
