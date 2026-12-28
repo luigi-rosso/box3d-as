@@ -13,8 +13,8 @@ Script thread cycles per step, ours over native. The two right columns are media
 | scene | before | before collision work | now |
 |---|---|---|---|
 | joint_grid | 1.45 | 0.42 | 0.42 |
-| rain | 1.13 | 0.62 | 0.62 |
-| chains | 1.16 | 0.74 | 0.74 |
+| rain | 1.13 | 0.62 | 0.60 |
+| chains | 1.16 | 0.74 | 0.71 |
 | plank_pile | 0.97 | 0.94 | 0.94 |
 | village | 1.11 | 0.99 | 0.98 |
 | large_pyramid | 1.09 | 0.95 | 0.97 |
@@ -26,6 +26,7 @@ Script thread cycles per step, ours over native. The two right columns are media
 | bullets | 1.30 | 1.26 | 1.21 |
 
 Measured 2026-12-27 with other work running, so read differences under 5% as noise. The middle column is 96a0342.
+Rain and chains were timed again after the joint prepare below.
 An earlier table had mesh_drop at 0.85 for that commit, which did not repeat. Steps timed: large_pyramid and joint_grid
 60, many_bodies 40, village 80, plank_pile and mesh_drop 100, rain 150, the rest 300.
 
