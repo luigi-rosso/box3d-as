@@ -164,6 +164,7 @@ import {
 	b3Contact,
 	b3DestroyContact,
 	b3InitializeContactRegisters,
+	b3PrepareCompoundContacts,
 	b3UpdateContact,
 	b3_contactEnableContactEvents,
 	b3_contactRecycleFlag,
@@ -1090,6 +1091,7 @@ function b3Collide(context: b3StepContext): void {
 	B3_ASSERT(world.workerCount > 0);
 
 	world.collideIndex += 1;
+	b3PrepareCompoundContacts(world);
 
 	// Gather contacts from all the graph colors into a single array for easier parallel-for
 	let touchingCount = 0;

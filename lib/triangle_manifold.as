@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // AnimaScript port of src/triangle_manifold.c
 
-import { b3ClipPolygonToSides, b3SetSidePlane, b3SetTriangleSides } from "./hull_sides";
+import { B3_EDGE_ROWS_STRIDE, b3ClipPolygonToSides, b3SetSidePlane, b3SetTriangleSides } from "./hull_sides";
 import { b3HullSideGroup } from "./collision";
 import {
 	b3AddL,
@@ -10,8 +10,8 @@ import {
 	b3FirstMaxLane,
 	b3LaneI32L,
 	b3LaneL,
+	b3LoadL,
 	b3MulL,
-	b3SetL,
 	b3SplatL,
 	b3TransposeL,
 } from "./simd";
@@ -651,6 +651,7 @@ function b3QueryTriangleFace(triangle: b3TriangleData, hull: b3HullData): b3Sepa
 	return b3AddL(b3AddL(x, y), z);
 }
 
+@unchecked
 function b3QueryHullFace(triangle: b3TriangleData, hull: b3HullData): b3SeparatingAxis {
 	let hullPlanes = b3GetHullPlanes(hull);
 	let faceCount = hull.faceCount;
@@ -735,8 +736,17 @@ function b3QueryHullFace(triangle: b3TriangleData, hull: b3HullData): b3Separati
 
 const FLT_INF: f32 = reinterpret<f32>(0x7f800000);
 
+// The dot product of p with four vectors stored as x, y and z rows
+@inline function b3DotRowsL<T>(rows: usize, p: b3Vec3): T {
+	let x = b3MulL(b3LoadL<T>(rows), b3SplatL<T>(p.x));
+	let y = b3MulL(b3LoadL<T>(rows + 16), b3SplatL<T>(p.y));
+	let z = b3MulL(b3LoadL<T>(rows + 32), b3SplatL<T>(p.z));
+	return b3AddL(b3AddL(x, y), z);
+}
+
 // Keeps the axis of hull edge i and triangle edge j if it separates more than result. The two edges are known to form
 // a face of the Minkowski difference.
+@unchecked
 function b3TestTriangleAndHullEdge(
 	result: ref b3SeparatingAxis,
 	i: i32,
@@ -776,6 +786,7 @@ function b3TestTriangleAndHullEdge(
 }
 
 // A: hull, B: triangle
+@unchecked
 function b3QueryTriangleAndHullEdges(triangle: b3TriangleData, hull: b3HullData): b3SeparatingAxis {
 	let result: b3SeparatingAxis;
 	result.normal = b3Vec3_zero;
@@ -802,29 +813,33 @@ function b3QueryTriangleAndHullEdges(triangle: b3TriangleData, hull: b3HullData)
 	let edgeCount = hull.edgeCount;
 
 	if (ASC_FEATURE_SIMD) {
-		let ex = b3SetL<v128>(triangle.e1.x, triangle.e2.x, triangle.e3.x, 0.0);
-		let ey = b3SetL<v128>(triangle.e1.y, triangle.e2.y, triangle.e3.y, 0.0);
-		let ez = b3SetL<v128>(triangle.e1.z, triangle.e2.z, triangle.e3.z, 0.0);
-		let edgeColumns: b3ColumnsL<v128>;
-		edgeColumns.c0 = ex;
-		edgeColumns.c1 = ey;
-		edgeColumns.c2 = ez;
 		let zero = f32x4.splat(0.0);
-
-		for (let i = 0; i < edgeCount; i += 2) {
-			let edge = hullEdges[i];
-			let twin = hullEdges[i + 1];
-			let bcd = b3Dot(triNormal, b3Sub(hullPoints[twin.origin], hullPoints[edge.origin]));
-			let cab = b3DotColumnsL<v128>(edgeColumns, hullPlanes[edge.face].normal);
-			let dab = b3DotColumnsL<v128>(edgeColumns, hullPlanes[twin.face].normal);
-
-			let skip = v128.or(f32x4.ge(f32x4.mul(cab, dab), zero), f32x4.le(f32x4.mul(cab, f32x4.splat(bcd)), zero));
-			let lanes = ~i32x4.bitmask(skip) & 7;
-			while (lanes != 0) {
-				let j = ctz(lanes);
-				lanes &= lanes - 1;
-				b3TestTriangleAndHullEdge(result, i, j, b3LaneL<v128>(cab, j), b3LaneL<v128>(dab, j), triangleEdges[j], trianglePoints[j], hull);
+		let rowEnd = changetype<usize>(hull.edgeRows) + <usize>hull.edgeRows.length * 4;
+		let firstEdge = 0;
+		for (let rows = changetype<usize>(hull.edgeRows); rows < rowEnd; rows += B3_EDGE_ROWS_STRIDE * 4) {
+			let bcd = b3DotRowsL<v128>(rows + 96, triNormal);
+			let masks: FixedArray<i32, 3>;
+			for (let j = 0; j < 3; ++j) {
+				let triEdge = triangleEdges[j];
+				let cab = b3DotRowsL<v128>(rows, triEdge);
+				let dab = b3DotRowsL<v128>(rows + 48, triEdge);
+				let skip = v128.or(f32x4.ge(f32x4.mul(cab, dab), zero), f32x4.le(f32x4.mul(cab, bcd), zero));
+				masks[j] = ~i32x4.bitmask(skip) & 15;
 			}
+
+			// C tests the three triangle edges of one hull edge before the next, and keeps the first of equals
+			for (let lanes = masks[0] | masks[1] | masks[2]; lanes != 0; lanes &= lanes - 1) {
+				let lane = ctz(lanes);
+				let i = firstEdge + 2 * lane;
+				for (let j = 0; j < 3; ++j) {
+					if (((masks[j] >> lane) & 1) != 0) {
+						let cab = b3Dot(hullPlanes[hullEdges[i].face].normal, triangleEdges[j]);
+						let dab = b3Dot(hullPlanes[hullEdges[i + 1].face].normal, triangleEdges[j]);
+						b3TestTriangleAndHullEdge(result, i, j, cab, dab, triangleEdges[j], trianglePoints[j], hull);
+					}
+				}
+			}
+			firstEdge += 8;
 		}
 		return result;
 	}

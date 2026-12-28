@@ -27,7 +27,16 @@ export function b3GetSidePlane(groups: StaticArray<b3HullSideGroup>, side: i32):
 	return b3Plane(b3Vec3(group.normalX[lane], group.normalY[lane], group.normalZ[lane]), group.offset[lane]);
 }
 
-/// Fills the edge directions and side planes. Call it after any change to the points, edges, faces or planes.
+// Floats per four edges in b3HullData.edgeRows
+export const B3_EDGE_ROWS_STRIDE: i32 = 36;
+
+function b3SetRows(rows: StaticArray<f32>, at: i32, v: b3Vec3): void {
+	rows[at] = v.x;
+	rows[at + 4] = v.y;
+	rows[at + 8] = v.z;
+}
+
+/// Fills the edge directions, edge rows and side planes. Call it after any change to the points, edges, faces or planes.
 export function b3UpdateHullSides(hull: b3HullData): void {
 	let points = hull.points;
 	let edges = hull.edges;
@@ -65,6 +74,17 @@ export function b3UpdateHullSides(hull: b3HullData): void {
 		} while (edgeIndex != <i32>faces[i].edge);
 	}
 
+	let edgeRows = new StaticArray<f32>(B3_EDGE_ROWS_STRIDE * ((hull.edgeCount / 2 + 3) / 4));
+	for (let i = 0; i < hull.edgeCount; i += 2) {
+		let edge = edges[i];
+		let twin = edges[i + 1];
+		let at = B3_EDGE_ROWS_STRIDE * (i / 8) + ((i / 2) & 3);
+		b3SetRows(edgeRows, at, hull.planes[edge.face].normal);
+		b3SetRows(edgeRows, at + 12, hull.planes[twin.face].normal);
+		b3SetRows(edgeRows, at + 24, b3Sub(points[twin.origin], points[edge.origin]));
+	}
+
+	hull.edgeRows = edgeRows;
 	hull.edgeDirections = directions;
 	hull.sideStarts = starts;
 	hull.sideGroups = groups;

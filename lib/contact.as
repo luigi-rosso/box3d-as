@@ -1132,8 +1132,8 @@ export function b3UpdateContact(
 		let childIndex = contact.childIndex;
 		let child = s_contactChild;
 		let childShapeA = s_contactChildShape;
-		if (Parallel.inPart()) {
-			// The main lane built these before the parallel call, b3PrepareCompoundContacts
+		if (shapeA.compoundChildData == shapeA.compound) {
+			// Built before the contacts update, b3PrepareCompoundContacts
 			child = shapeA.compoundChildren![childIndex];
 			childShapeA = shapeA.compoundChildShapes![childIndex];
 		} else {

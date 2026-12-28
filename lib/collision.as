@@ -641,6 +641,9 @@ export class b3HullData {
 	sideStarts: StaticArray<i32> = new StaticArray<i32>(0);
 	sideGroups: StaticArray<b3HullSideGroup> = new StaticArray<b3HullSideGroup>(0);
 
+	// For each four full edges, the normal of the edge's face, of its twin's face and the edge vector, as x, y and z rows
+	edgeRows: StaticArray<f32> = new StaticArray<f32>(0);
+
 	/// Allocates every section and sets the counts, offsets and byteCount the way b3CreateHull does.
 	constructor(vertexCount: i32 = 0, edgeCount: i32 = 0, faceCount: i32 = 0) {
 		let soaVertexCount = b3HullSoaStride(vertexCount);

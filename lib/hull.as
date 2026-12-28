@@ -2306,6 +2306,7 @@ function b3CopyHullData(hull: b3HullData): b3HullData {
 	clone.edgeDirections = hull.edgeDirections;
 	clone.sideStarts = hull.sideStarts;
 	clone.sideGroups = hull.sideGroups;
+	clone.edgeRows = hull.edgeRows;
 	return clone;
 }
 

@@ -265,7 +265,7 @@ export class b3Shape {
 	heightField: b3HeightFieldData? = null;
 	compound: b3CompoundData? = null;
 
-	// A compound's children as shapes for parallel parts, built for compoundChildData, b3PrepareCompoundContacts
+	// A compound's children as shapes, built for compoundChildData, b3PrepareCompoundContacts
 	compoundChildData: b3CompoundData? = null;
 	compoundChildren: StaticArray<b3ChildShape>? = null;
 	compoundChildShapes: StaticArray<b3Shape>? = null;
