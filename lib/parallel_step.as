@@ -8,7 +8,6 @@ import { formatFixed } from "rive/format";
 
 import { b3SetBitCountAndClear } from "./bitset";
 import { b3GetIdCapacity } from "./id_pool";
-import { b3PrepareCompoundContacts } from "./contact";
 import { b3ReserveMeshScratchForWorkers } from "./mesh_contact";
 import {
 	b3FinalizeBodiesTask,
@@ -144,7 +143,6 @@ function b3ParallelCollide(context: b3StepContext, contactCount: i32): bool {
 		taskContext.deferredCount = 0;
 	}
 	b3ReserveMeshScratchForWorkers(world.workerCount);
-	b3PrepareCompoundContacts(world);
 
 	let rebuildTrees = s_treesPending;
 	if (rebuildTrees) {

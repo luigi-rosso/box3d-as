@@ -1132,7 +1132,7 @@ export function b3UpdateContact(
 		let childIndex = contact.childIndex;
 		let child = s_contactChild;
 		let childShapeA = s_contactChildShape;
-		if (shapeA.compoundChildData == shapeA.compound) {
+		if (Parallel.inPart() || shapeA.compoundChildData == shapeA.compound) {
 			// Built before the contacts update, b3PrepareCompoundContacts
 			child = shapeA.compoundChildren![childIndex];
 			childShapeA = shapeA.compoundChildShapes![childIndex];
