@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: MIT
 // AnimaScript port of src/convex_manifold.c and src/convex_manifold_wide.inl (width 4)
 
+import {
+	b3DotSoaWide,
+	b3FindEdgeCandidatesWide,
+	b3FindSupportWide,
+	b3LoadEdgeRowsWide,
+	b3NegativeTransformWide,
+	b3TestEdgePairsWide,
+} from "./hull_axes";
 import { b3ClipPolygonToSides, b3FindCuttingSides, b3GetSidePlane } from "./hull_sides";
 import { B3_ASSERT, B3_ASSERT_ENABLED, B3_NULL_INDEX, FLT_EPSILON, FLT_MAX, FLT_MIN } from "./core";
 import {
@@ -155,7 +163,7 @@ class b3ConvexScratch {
 	planeDotA: StaticArray<f32> = new StaticArray<f32>(NF);
 	planeDotB: StaticArray<f32> = new StaticArray<f32>(NF);
 	edgeIndicesA: StaticArray<i32> = new StaticArray<i32>(NE);
-	edgeIndicesB: StaticArray<i32> = new StaticArray<i32>(B3_MAX_HULL_EDGES);
+	edgeIndicesB: StaticArray<i32> = new StaticArray<i32>(NE);
 	bFNx: StaticArray<f32> = new StaticArray<f32>(NF);
 	bFNy: StaticArray<f32> = new StaticArray<f32>(NF);
 	bFNz: StaticArray<f32> = new StaticArray<f32>(NF);
@@ -175,6 +183,8 @@ class b3ConvexScratch {
 	aV0y: StaticArray<f32> = new StaticArray<f32>(NE);
 	aV0z: StaticArray<f32> = new StaticArray<f32>(NE);
 	aTol: StaticArray<f32> = new StaticArray<f32>(NE);
+	// The edges of A for the vector pair loop, which takes these instead
+	edgeRows: StaticArray<f32> = new StaticArray<f32>(13 * NE);
 	sA: StaticArray<f32> = new StaticArray<f32>(B3_SIMD_WIDTH);
 	nxA: StaticArray<f32> = new StaticArray<f32>(B3_SIMD_WIDTH);
 	nyA: StaticArray<f32> = new StaticArray<f32>(B3_SIMD_WIDTH);
@@ -1751,6 +1761,21 @@ function b3NegativeTransformFromSoA(
 	outZ: StaticArray<f32>,
 	isPoint: bool,
 ): void {
+	if (ASC_FEATURE_SIMD) {
+		b3NegativeTransformWide(
+			R,
+			p,
+			changetype<usize>(soa),
+			inY - inX,
+			n,
+			changetype<usize>(outX),
+			changetype<usize>(outY),
+			changetype<usize>(outZ),
+			isPoint,
+		);
+		return;
+	}
+
 	// row-column
 	let r0 = b3Vec3W(b3SplatW(R.cx.x), b3SplatW(R.cy.x), b3SplatW(R.cz.x));
 	let r1 = b3Vec3W(b3SplatW(R.cx.y), b3SplatW(R.cy.y), b3SplatW(R.cz.y));
@@ -1796,6 +1821,7 @@ struct b3WideSupport {
 //
 // The support is then recomputed exactly as dot(normal, vertex), without the embedded index.
 // todo consider using this for GJK
+@unchecked
 function b3GetSupportWide(
 	normal: b3Vec3,
 	soa: StaticArray<f32>,
@@ -1805,25 +1831,30 @@ function b3GetSupportWide(
 	n: i32,
 	bias: f32,
 ): b3WideSupport {
-	let normalW = b3SplatVW(normal);
-	let biasV = b3SplatW(bias);
+	let vi = 0;
+	if (ASC_FEATURE_SIMD) {
+		vi = b3FindSupportWide(changetype<usize>(soa), vy - vx, n, normal, bias, B3_HULL_BIT_COUNT);
+	} else {
+		let normalW = b3SplatVW(normal);
+		let biasV = b3SplatW(bias);
 
-	// Start the minimum at a large value.
-	let minValue = b3SplatW(FLT_INF);
+		// Start the minimum at a large value.
+		let minValue = b3SplatW(FLT_INF);
 
-	// Tail lanes hold vertex 0 with index bits >= vertexCount, so they never become the min value.
-	for (let i = 0; i < n; i += B3_SIMD_WIDTH) {
-		let v = b3LoadVW(soa, vx + i, soa, vy + i, soa, vz + i);
-		let d = b3DotW(normalW, v);
+		// Tail lanes hold vertex 0 with index bits >= vertexCount, so they never become the min value.
+		for (let i = 0; i < n; i += B3_SIMD_WIDTH) {
+			let v = b3LoadVW(soa, vx + i, soa, vy + i, soa, vz + i);
+			let d = b3DotW(normalW, v);
 
-		// This is always positive.
-		let value = b3SubW(biasV, d);
-		let augmentedValue = b3EmbedIndexW(value, i, B3_HULL_BIT_COUNT);
-		minValue = b3MinW(minValue, augmentedValue);
+			// This is always positive.
+			let value = b3SubW(biasV, d);
+			let augmentedValue = b3EmbedIndexW(value, i, B3_HULL_BIT_COUNT);
+			minValue = b3MinW(minValue, augmentedValue);
+		}
+
+		// One horizontal min, the winning lane's value and index bits ride through.
+		vi = b3MinIndexW(minValue, B3_HULL_BIT_COUNT);
 	}
-
-	// One horizontal min, the winning lane's value and index bits ride through.
-	let vi = b3MinIndexW(minValue, B3_HULL_BIT_COUNT);
 
 	// Exact support for the chosen vertex.
 	let result: b3WideSupport;
@@ -1860,6 +1891,11 @@ function b3GetFaceDots(hull: b3HullData, d: b3Vec3, dots: StaticArray<f32>): voi
 	let nx = 0;
 	let ny = nx + faceStride;
 	let nz = ny + faceStride;
+
+	if (ASC_FEATURE_SIMD) {
+		b3DotSoaWide(changetype<usize>(soa), faceStride, hull.faceCount, d, changetype<usize>(dots));
+		return;
+	}
 
 	let dW = b3SplatVW(d);
 
@@ -1955,6 +1991,7 @@ function b3TestEdgeCandidateSorted(a1: f32, a2: f32, c: f32, bound: f32): i32 {
 }
 
 // dot(n, otherCenter) - offset for all faces of the hull, padded to the SIMD width.
+@unchecked
 function b3GetFacePlaneSeparations(hull: b3HullData, otherCenter: b3Vec3, separations: StaticArray<f32>): void {
 	b3GetFaceDots(hull, otherCenter, separations);
 
@@ -1969,6 +2006,7 @@ function b3GetFacePlaneSeparations(hull: b3HullData, otherCenter: b3Vec3, separa
 const B3_EDGE_PROBE_MIN_TESTS: i32 = 10;
 
 // Re-test edge candidates against the plane separations of a probe point on the other hull
+@unchecked
 function b3FilterEdgeCandidates(
 	hull: b3HullData,
 	planeSeparations: StaticArray<f32>,
@@ -2005,6 +2043,7 @@ function b3MakeAxis(type: i32): b3SeparatingAxis {
 
 // SIMD separating axis test based on an implementation developed by Cairn Overturf.
 // See his article: https://cairnc.github.io/posts/improvements-to-the-separating-axis/
+@unchecked
 export function b3ComputeSeparatingAxisW4(
 	hullA: b3HullData,
 	hullB: b3HullData,
@@ -2213,7 +2252,18 @@ export function b3ComputeSeparatingAxisW4(
 	let cosinesA = b3GetHullEdgeCosines(hullA);
 	let cosinesB = b3GetHullEdgeCosines(hullB);
 
-	for (let i = 0; i < halfEdgeCountA; i += 2) {
+	let firstA = 0;
+	if (ASC_FEATURE_SIMD) {
+		firstA = (halfEdgeCountA >> 1) & ~3;
+		na = b3FindEdgeCandidatesWide(
+			hullA,
+			changetype<usize>(planeDotA),
+			thresholdA,
+			B3_PARALLEL_TOL,
+			changetype<usize>(edgeIndicesA),
+		);
+	}
+	for (let i = 2 * firstA; i < halfEdgeCountA; i += 2) {
 		let i1 = <i32>halfEdgesA[i].face;
 		let i2 = <i32>halfEdgesA[i + 1].face;
 		let c = cosinesA[i >> 1];
@@ -2221,7 +2271,18 @@ export function b3ComputeSeparatingAxisW4(
 		na += b3TestEdgeCandidateSorted(planeDotA[i1], planeDotA[i2], c, thresholdA);
 	}
 
-	for (let i = 0; i < halfEdgeCountB; i += 2) {
+	let firstB = 0;
+	if (ASC_FEATURE_SIMD) {
+		firstB = (halfEdgeCountB >> 1) & ~3;
+		nb = b3FindEdgeCandidatesWide(
+			hullB,
+			changetype<usize>(planeDotB),
+			thresholdB,
+			B3_PARALLEL_TOL,
+			changetype<usize>(edgeIndicesB),
+		);
+	}
+	for (let i = 2 * firstB; i < halfEdgeCountB; i += 2) {
 		let i1 = <i32>halfEdgesB[i].face;
 		let i2 = <i32>halfEdgesB[i + 1].face;
 		let c = cosinesB[i >> 1];
@@ -2271,6 +2332,30 @@ export function b3ComputeSeparatingAxisW4(
 	let wideFaceCountB = b3RoundUpToSIMDWidth(faceCountB);
 	b3NegativeTransformFromSoA(R, xfB.p, soaNB, nxB, nyB, nzB, wideFaceCountB, bFNx, bFNy, bFNz, false);
 	b3NegativeTransformFromSoA(R, xfB.p, soaB, vxB, vyB, vzB, wideVertexCountB, bWx, bWy, bWz, true);
+
+	if (ASC_FEATURE_SIMD) {
+		let rows = changetype<usize>(scratch.edgeRows);
+		let indices = changetype<usize>(edgeIndicesA);
+		b3LoadEdgeRowsWide(hullA, vertexStrideA, indices, na, B3_PARALLEL_EDGE_TOL * B3_PARALLEL_EDGE_TOL, rows);
+		b3TestEdgePairsWide(
+			res,
+			rows,
+			indices,
+			na,
+			hullB,
+			changetype<usize>(edgeIndicesB),
+			nb,
+			changetype<usize>(bFNx),
+			changetype<usize>(bFNy),
+			changetype<usize>(bFNz),
+			changetype<usize>(bWx),
+			changetype<usize>(bWy),
+			changetype<usize>(bWz),
+			B3_LINEAR_SLOP(),
+			earlyReturn ? speculativeDistance : FLT_INF,
+		);
+		return res;
+	}
 
 	// Per A edge data, already in A's space so just gathered. n0 and n1 are the two face
 	// normals, d the edge vector av1-av0, v0 the first vertex. Tol is the
