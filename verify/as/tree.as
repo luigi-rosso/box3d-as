@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Driver for lib/dynamic_tree.as, mirrors verify/cref/tree.c
 
-import { vtag, vi32, vu32, vu64, vbool, vf32, vend, vseed, vrand64, vrandint, vrandf } from "./common";
+import { vtag, vi32, vu32, vu64, vbool, vf32, vnotStored, vend, vseed, vrand64, vrandint, vrandf } from "./common";
 import { FLT_MAX } from "../../lib/core";
 import { b3AABB, b3AABB_Center, b3Add, b3DistanceSquared, b3MulSV, b3Sub, b3Vec3, b3Vec3_zero } from "../../lib/math_functions";
 import {
@@ -220,9 +220,11 @@ function emitTree(tag: string): void {
 	for (let i = 0; i < lastLeafCount; ++i) {
 		vtag("l");
 		vi32(i);
-		vi32(tree.leafIndices[i]);
-		vnode(tree.leafNodes[i]);
-		vvec(tree.leafCenters[i]);
+		// C's leaf index and copy of the node
+		for (let j = 0; j < 9; ++j) {
+			vnotStored();
+		}
+		vvec(tree.leaves[i].center);
 		vend();
 	}
 }

@@ -18,6 +18,11 @@ export function vtag(s: string): void {
   vec_ch(0);
 }
 
+// For a value C has and this build does not, which lib.mjs then does not compare
+export function vnotStored(): void {
+	vtag("not-stored");
+}
+
 @inline export function vi32(x: i32): void {
   vec_i32(x);
 }

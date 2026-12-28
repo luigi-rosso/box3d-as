@@ -3,7 +3,7 @@
 // Driver for the joint modules, mirrors verify/cref/joints.c. The world lives in module globals and
 // the host steps it one export call at a time.
 
-import { vtag, vi32, vu32, vu64, vbool, vf32, vend } from "./common";
+import { vtag, vi32, vu32, vu64, vbool, vf32, vnotStored, vend } from "./common";
 import { B3_PI, b3Quat, b3Quat_identity, b3MakeQuatFromAxisAngle, b3Sub, b3Transform, b3Vec3, b3Vec3_axisX, b3Vec3_axisY, b3Vec3_axisZ, b3Vec3_zero } from "../../lib/math_functions";
 import { b3Sphere } from "../../lib/collision";
 import {
@@ -403,7 +403,7 @@ export function setup(): void {
 // lib/joint_wide.as keeps what only the solver reads out of the joints
 function vsolver(x: f32, wide: bool): void {
 	if (wide) {
-		vtag("not-stored");
+		vnotStored();
 	} else {
 		vf32(x);
 	}
@@ -428,7 +428,7 @@ function PrintJointSim(base: b3JointSim): void {
 	vsolver(base.invMassA, wide);
 	vsolver(base.invMassB, wide);
 	if (wide) {
-		vtag("not-stored");
+		vnotStored();
 	} else {
 		vbool(base.fixedRotation);
 	}

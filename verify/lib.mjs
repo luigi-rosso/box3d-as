@@ -113,7 +113,7 @@ function differsOnlyInNaN(expected, actual) {
   return true;
 }
 
-// A driver prints this for a value a SIMD build does not store
+// vnotStored in verify/as/common.as
 const NOT_STORED = 'not-stored';
 
 function dropNotStored(expected, actual) {

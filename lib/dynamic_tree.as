@@ -20,6 +20,7 @@ import {
 	b3MaxInt,
 	b3Min,
 	b3MinFloat,
+	b3MinInt,
 	b3MulAdd,
 	b3MulSV,
 	b3Sub,
@@ -31,6 +32,7 @@ import {
 	b3BoxCastInput,
 	b3DynamicTree,
 	b3RayCastInput,
+	b3RebuildLeaf,
 	b3TreeBoxCastCallbackFcn,
 	b3TreeNode,
 	b3TreeProxy,
@@ -248,11 +250,8 @@ export function b3DynamicTree_Destroy(tree: b3DynamicTree): void {
 	tree.proxyCapacity = 0;
 	tree.proxyFreeList = 0;
 	tree.swapNodes = new StaticArray<b3TreeNode>(0);
-	tree.leafIndices = new StaticArray<i32>(0);
-	tree.leafNodes = new StaticArray<b3TreeNode>(0);
-	tree.leafBoxes = new StaticArray<b3AABB>(0);
-	tree.leafCenters = new StaticArray<b3Vec3>(0);
-	tree.binIndices = new StaticArray<i32>(0);
+	tree.leaves = new StaticArray<b3RebuildLeaf>(0);
+	tree.leafBelow = new StaticArray<u64>(0);
 	tree.rebuildCapacity = 0;
 	tree.dfsOrdered = false;
 }
@@ -895,7 +894,7 @@ export function b3DynamicTree_GetByteCount(tree: b3DynamicTree): i32 {
 	size += tree.proxyCapacity * B3_TREE_PROXY_BYTES;
 	size += tree.swapNodes.length == 0 ? 0 : tree.nodeCapacity * B3_TREE_NODE_BYTES;
 
-	// leafIndices
+	// C's rebuild arrays: leafIndices
 	size += tree.rebuildCapacity * sizeof<i32>();
 	// leafNodes
 	size += tree.rebuildCapacity * B3_TREE_NODE_BYTES;
@@ -1648,106 +1647,113 @@ export function b3TreeView_BoxCast(
 
 // Median split == 0, Surface area heuristic == 1. C compiles only the median split.
 
-// Median split heuristic. C's pointers into the leaf arrays become the arrays plus a base index.
-// Unchecked: every index is in [base, base + count), which b3BuildTree keeps inside the rebuild's leaf arrays
-@unchecked
-function b3PartitionMid(indices: StaticArray<i32>, centers: StaticArray<b3Vec3>, base: i32, count: i32): i32 {
+const RL_NODE = offsetof<b3RebuildLeaf>("node");
+
+@inline function b3SwapLeaves(a: usize, b: usize): void {
+	if (ASC_FEATURE_SIMD) {
+		let temp = v128.load(a);
+		v128.store(a, v128.load(b));
+		v128.store(b, temp);
+	} else {
+		let temp = load<b3RebuildLeaf>(a);
+		store<b3RebuildLeaf>(a, load<b3RebuildLeaf>(b));
+		store<b3RebuildLeaf>(b, temp);
+	}
+}
+
+// Median split heuristic, over count leaves at an address
+function b3PartitionMid(leaves: usize, below: StaticArray<u64>, count: i32): i32 {
 	// Handle trivial case
 	if (count <= 2) {
 		return count / 2;
 	}
 
-	let lowerBound = centers[base];
-	let upperBound = centers[base];
-
-	for (let i = 1; i < count; ++i) {
-		lowerBound = b3Min(lowerBound, centers[base + i]);
-		upperBound = b3Max(upperBound, centers[base + i]);
+	let lowerBound: b3Vec3;
+	let upperBound: b3Vec3;
+	let end = leaves + <usize>count * sizeof<b3RebuildLeaf>();
+	if (ASC_FEATURE_SIMD) {
+		let lower = v128.load(leaves);
+		let upper = lower;
+		for (let p = leaves + sizeof<b3RebuildLeaf>(); p < end; p += sizeof<b3RebuildLeaf>()) {
+			let center = v128.load(p);
+			lower = f32x4.pmin(center, lower);
+			upper = f32x4.pmax(center, upper);
+		}
+		lowerBound = b3Vec3(f32x4.extract_lane(lower, 0), f32x4.extract_lane(lower, 1), f32x4.extract_lane(lower, 2));
+		upperBound = b3Vec3(f32x4.extract_lane(upper, 0), f32x4.extract_lane(upper, 1), f32x4.extract_lane(upper, 2));
+	} else {
+		lowerBound = load<b3Vec3>(leaves);
+		upperBound = lowerBound;
+		for (let p = leaves + sizeof<b3RebuildLeaf>(); p < end; p += sizeof<b3RebuildLeaf>()) {
+			lowerBound = b3Min(lowerBound, load<b3Vec3>(p));
+			upperBound = b3Max(upperBound, load<b3Vec3>(p));
+		}
 	}
 
 	let d = b3Sub(upperBound, lowerBound);
 	let c = b3MulSV(0.5, b3Add(lowerBound, upperBound));
 
-	// Partition longest axis using the Hoare partition scheme
-	// https://en.wikipedia.org/wiki/Quicksort
-	// https://nicholasvadivelu.com/2021/01/11/array-partition/
-	let i1 = 0;
-	let i2 = count;
+	let middle: i32;
 	if (d.x >= d.y && d.x >= d.z) {
-		let pivot = c.x;
-
-		while (i1 < i2) {
-			while (i1 < i2 && centers[base + i1].x < pivot) {
-				i1 += 1;
-			}
-
-			while (i1 < i2 && centers[base + i2 - 1].x >= pivot) {
-				i2 -= 1;
-			}
-
-			if (i1 < i2) {
-				b3SwapLeaves(indices, centers, base + i1, base + i2 - 1);
-				i1 += 1;
-				i2 -= 1;
-			}
-		}
+		middle = b3PartitionAxis(leaves, below, count, 0, c.x);
 	} else if (d.y >= d.z) {
-		let pivot = c.y;
-
-		while (i1 < i2) {
-			while (i1 < i2 && centers[base + i1].y < pivot) {
-				i1 += 1;
-			}
-
-			while (i1 < i2 && centers[base + i2 - 1].y >= pivot) {
-				i2 -= 1;
-			}
-
-			if (i1 < i2) {
-				b3SwapLeaves(indices, centers, base + i1, base + i2 - 1);
-				i1 += 1;
-				i2 -= 1;
-			}
-		}
+		middle = b3PartitionAxis(leaves, below, count, 4, c.y);
 	} else {
-		let pivot = c.z;
-
-		while (i1 < i2) {
-			while (i1 < i2 && centers[base + i1].z < pivot) {
-				i1 += 1;
-			}
-
-			while (i1 < i2 && centers[base + i2 - 1].z >= pivot) {
-				i2 -= 1;
-			}
-
-			if (i1 < i2) {
-				b3SwapLeaves(indices, centers, base + i1, base + i2 - 1);
-				i1 += 1;
-				i2 -= 1;
-			}
-		}
-	}
-	if (B3_ASSERT_ENABLED) B3_ASSERT(i1 == i2);
-
-	if (i1 > 0 && i1 < count) {
-		return i1;
+		middle = b3PartitionAxis(leaves, below, count, 8, c.z);
 	}
 
-	return count / 2;
+	return 0 < middle && middle < count ? middle : count / 2;
 }
 
-// Swap indices and centers
-// Only b3PartitionMid calls it, with indices in its range
+// C's Hoare partition swaps the first leaf not below the pivot with the last one below it, and so on. Which are below
+// is hard to predict, so it is found for all of them first, as bits, and then the same swaps are made.
 @unchecked
-@inline function b3SwapLeaves(indices: StaticArray<i32>, centers: StaticArray<b3Vec3>, a: i32, b: i32): void {
-	let tempIndex = indices[a];
-	indices[a] = indices[b];
-	indices[b] = tempIndex;
+function b3PartitionAxis(leaves: usize, below: StaticArray<u64>, count: i32, axis: usize, pivot: f32): i32 {
+	let middle = 0;
+	let wordCount = (count + 63) >> 6;
+	let p = leaves + axis;
+	for (let word = 0; word < wordCount; ++word) {
+		let bits: u64 = 0;
+		let bitCount = b3MinInt(count - 64 * word, 64);
+		for (let i = 0; i < bitCount; ++i) {
+			bits |= <u64>(load<f32>(p) < pivot ? 1 : 0) << <u64>i;
+			p += sizeof<b3RebuildLeaf>();
+		}
+		below[word] = bits;
+		middle += <i32>popcnt<u64>(bits);
+	}
 
-	let tempCenter = centers[a];
-	centers[a] = centers[b];
-	centers[b] = tempCenter;
+	let leftWord = 0;
+	let left = ~below[0];
+	let rightWord = wordCount - 1;
+	let right = below[rightWord];
+	while (true) {
+		while (left == 0) {
+			leftWord += 1;
+			if (64 * leftWord >= middle) {
+				return middle;
+			}
+			left = ~below[leftWord];
+		}
+		let i = 64 * leftWord + <i32>ctz<u64>(left);
+		if (i >= middle) {
+			return middle;
+		}
+
+		// Each leaf on the wrong side of the middle has a match on the other side
+		while (right == 0) {
+			rightWord -= 1;
+			right = below[rightWord];
+		}
+		let bit = 63 - clz<u64>(right);
+		left &= left - 1;
+		right ^= <u64>1 << bit;
+		b3SwapLeaves(
+			leaves + <usize>i * sizeof<b3RebuildLeaf>(),
+			leaves + <usize>(64 * rightWord + <i32>bit) * sizeof<b3RebuildLeaf>()
+		);
+	}
+	return middle;
 }
 
 // Temporary data used to track the rebuild of a tree node.
@@ -1863,7 +1869,9 @@ function b3CopySubtree(tree: b3DynamicTree, node: b3TreeNode, newIndex: i32): vo
 	}
 }
 
-@inline function b3PlaceLeaf(tree: b3DynamicTree, leaf: b3TreeNode, newIndex: i32): void {
+@inline function b3PlaceLeaf(tree: b3DynamicTree, nodeIndex: i32, flagMask: u32, newIndex: i32): void {
+	let leaf = tree.nodes[nodeIndex];
+	leaf.flagIndex &= flagMask;
 	if (b3IsLeaf(leaf)) {
 		tree.swapNodes[newIndex] = leaf;
 		tree.proxies[b3GetProxyId(leaf)].node = newIndex;
@@ -1872,11 +1880,10 @@ function b3CopySubtree(tree: b3DynamicTree, node: b3TreeNode, newIndex: i32): vo
 	}
 }
 
-function b3BuildTree(tree: b3DynamicTree, leafCount: i32): void {
+function b3BuildTree(tree: b3DynamicTree, leafCount: i32, flagMask: u32): void {
 	let nodes = tree.swapNodes;
-	let leaves = tree.leafNodes;
-	let leafIndices = tree.leafIndices;
-	let leafCenters = tree.leafCenters;
+	let leaves = changetype<usize>(tree.leaves);
+	let below = tree.leafBelow;
 
 	// Bump allocation into the swap nodes.
 	tree.nodeEnd = 2;
@@ -1885,7 +1892,7 @@ function b3BuildTree(tree: b3DynamicTree, leafCount: i32): void {
 	tree.parents[B3_ROOT_NODE + 1] = B3_NULL_INDEX;
 
 	if (leafCount == 1) {
-		b3PlaceLeaf(tree, leaves[leafIndices[0]], B3_ROOT_NODE);
+		b3PlaceLeaf(tree, load<i32>(leaves + RL_NODE), flagMask, B3_ROOT_NODE);
 		return;
 	}
 
@@ -1897,7 +1904,7 @@ function b3BuildTree(tree: b3DynamicTree, leafCount: i32): void {
 	stack[0].childCount = -1;
 	stack[0].startIndex = 0;
 	stack[0].endIndex = leafCount;
-	stack[0].splitIndex = b3PartitionMid(leafIndices, leafCenters, 0, leafCount);
+	stack[0].splitIndex = b3PartitionMid(leaves, below, leafCount);
 
 	while (true) {
 		ref item = stack[top];
@@ -1921,8 +1928,9 @@ function b3BuildTree(tree: b3DynamicTree, leafCount: i32): void {
 		if (B3_ASSERT_ENABLED) B3_ASSERT(count > 0);
 
 		let nodeIndex = item.pair + slot;
+		let first = leaves + <usize>startIndex * sizeof<b3RebuildLeaf>();
 		if (count == 1) {
-			b3PlaceLeaf(tree, leaves[leafIndices[startIndex]], nodeIndex);
+			b3PlaceLeaf(tree, load<i32>(first + RL_NODE), flagMask, nodeIndex);
 			continue;
 		}
 
@@ -1936,9 +1944,15 @@ function b3BuildTree(tree: b3DynamicTree, leafCount: i32): void {
 		newItem.childCount = -1;
 		newItem.startIndex = startIndex;
 		newItem.endIndex = endIndex;
-		newItem.splitIndex = startIndex;
-		newItem.splitIndex += b3PartitionMid(leafIndices, leafCenters, startIndex, count);
+		newItem.splitIndex = startIndex + b3PartitionMid(first, below, count);
 	}
+}
+
+// The leaf's center and which node it is
+@inline function b3SetRebuildLeaf(leaves: StaticArray<b3RebuildLeaf>, index: i32, nodes: StaticArray<b3TreeNode>, nodeIndex: i32): void {
+	ref leaf = leaves[index];
+	leaf.center = b3AABB_Center(nodes[nodeIndex].aabb);
+	leaf.node = nodeIndex;
 }
 
 // Rebuild the stale parts of the tree. The entire tree is put into DFS order. This makes
@@ -1957,9 +1971,8 @@ export function b3DynamicTree_ReserveRebuild(tree: b3DynamicTree): void {
 	let proxyCount = tree.proxyCount;
 	if (proxyCount > tree.rebuildCapacity) {
 		let newCapacity = proxyCount + proxyCount / 2;
-		tree.leafIndices = new StaticArray<i32>(newCapacity);
-		tree.leafNodes = new StaticArray<b3TreeNode>(newCapacity);
-		tree.leafCenters = new StaticArray<b3Vec3>(newCapacity);
+		tree.leaves = new StaticArray<b3RebuildLeaf>(newCapacity);
+		tree.leafBelow = new StaticArray<u64>((newCapacity + 63) / 64);
 		tree.rebuildCapacity = newCapacity;
 	}
 }
@@ -2007,9 +2020,7 @@ export function b3DynamicTree_RebuildAt(tree: b3DynamicTree, fullBuild: bool): i
 		b3DynamicTree_ReserveRebuild(tree);
 	}
 
-	let leafIndices = tree.leafIndices;
-	let leaves = tree.leafNodes;
-	let leafCenters = tree.leafCenters;
+	let leaves = tree.leaves;
 
 	// Gather build leaves. A marked internal node is descended and abandoned in the old array.
 	// Everything else is a build leaf, kept subtrees included. A leaf root, or an unmarked root
@@ -2020,40 +2031,29 @@ export function b3DynamicTree_RebuildAt(tree: b3DynamicTree, fullBuild: bool): i
 	if ((rootFlags & B3_LEAF_NODE) != B3_LEAF_NODE && (fullBuild || rootMoved)) {
 		stack[stackCount++] = <i32>(rootFlags & B3_NODE_INDEX_MASK);
 	} else {
-		let node = nodes[B3_ROOT_NODE];
-		if (fullBuild == false) {
-			node.flagIndex &= ~B3_MOVED_NODE;
-		}
-		leafIndices[0] = 0;
-		leaves[0] = node;
-		leafCenters[0] = b3AABB_Center(node.aabb);
+		b3SetRebuildLeaf(leaves, 0, nodes, B3_ROOT_NODE);
 		leafCount = 1;
 	}
 
 	while (stackCount > 0) {
 		let pair = stack[--stackCount];
 		for (let i = 0; i < 2; ++i) {
-			let node = nodes[pair + i];
-			if (b3IsLeaf(node) == false && (fullBuild || b3IsNodeMoved(node))) {
+			let flags = nodes[pair + i].flagIndex;
+			if ((flags & B3_LEAF_NODE) == 0 && (fullBuild || (flags & B3_MOVED_NODE) != 0)) {
 				// todo fail gracefully if the stack runs out in release
 				if (B3_ASSERT_ENABLED) B3_ASSERT(stackCount < B3_TREE_STACK_SIZE);
-				stack[stackCount++] = b3GetLeftChild(node);
+				stack[stackCount++] = <i32>(flags & B3_NODE_INDEX_MASK);
 				continue;
 			}
 
-			if (fullBuild == false) {
-				node.flagIndex &= ~B3_MOVED_NODE;
-			}
-			leafIndices[leafCount] = leafCount;
-			leaves[leafCount] = node;
-			leafCenters[leafCount] = b3AABB_Center(node.aabb);
+			b3SetRebuildLeaf(leaves, leafCount, nodes, pair + i);
 			leafCount += 1;
 		}
 	}
 
 	if (B3_ASSERT_ENABLED) B3_ASSERT(0 < leafCount && leafCount <= proxyCount);
 
-	b3BuildTree(tree, leafCount);
+	b3BuildTree(tree, leafCount, fullBuild ? <u32>0xffffffff : ~B3_MOVED_NODE);
 
 	if (Parallel.inPart()) {
 		tree.swapPending = true;

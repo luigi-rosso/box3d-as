@@ -1521,7 +1521,7 @@ export function instantiate(): i32 {
 	let treeProxy = b3TreeProxy();
 	let tree = new col.b3DynamicTree();
 	let treeStats = b3TreeStats();
-	errors += treeNode.heightOrShapeIndex + treeProxy.next + tree.nodes.length + tree.leafCenters.length;
+	errors += treeNode.heightOrShapeIndex + treeProxy.next + tree.nodes.length + tree.leaves.length;
 	errors += treeStats.leafVisits;
 
 	let planeResult = b3PlaneResult();

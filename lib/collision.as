@@ -270,6 +270,12 @@ export struct b3TreeNode {
 	heightOrShapeIndex: i32 = 0;
 }
 
+/// What a rebuild sorts, a proxy or a retained subtree. Not in C. 16 bytes, moved as one vector.
+export struct b3RebuildLeaf {
+	center: b3Vec3 = b3Vec3();
+	node: i32 = 0;
+}
+
 /// Separate storage for tree leaves.
 export struct b3TreeProxy {
 	/// User data is an index instead of void* because it is used internally as a shape index.
@@ -329,20 +335,11 @@ export class b3DynamicTree {
 	// A parallel part's rebuild left in swapNodes, b3DynamicTree_FinishRebuild
 	swapPending: bool = false;
 
-	/// Leaf indices for rebuild
-	leafIndices: StaticArray<i32> = new StaticArray<i32>(0);
+	/// Leaves for the rebuild, where C has an array each for indices, nodes, boxes, centers and bins
+	leaves: StaticArray<b3RebuildLeaf> = new StaticArray<b3RebuildLeaf>(0);
 
-	/// Leaves for the rebuild. May represent a proxy or a retained subtree.
-	leafNodes: StaticArray<b3TreeNode> = new StaticArray<b3TreeNode>(0);
-
-	/// Leaf bounding boxes for rebuild
-	leafBoxes: StaticArray<b3AABB> = new StaticArray<b3AABB>(0);
-
-	/// Leaf bounding box centers for rebuild
-	leafCenters: StaticArray<b3Vec3> = new StaticArray<b3Vec3>(0);
-
-	/// Bins for sorting during rebuild
-	binIndices: StaticArray<i32> = new StaticArray<i32>(0);
+	/// A bit per leaf, whether it is below the pivot
+	leafBelow: StaticArray<u64> = new StaticArray<u64>(0);
 
 	/// Allocated space for rebuilding
 	rebuildCapacity: i32 = 0;
