@@ -28,7 +28,7 @@ export function b3GetSidePlane(groups: StaticArray<b3HullSideGroup>, side: i32):
 }
 
 // Floats per four edges in b3HullData.edgeRows
-export const B3_EDGE_ROWS_STRIDE: i32 = 36;
+export const B3_EDGE_ROWS_STRIDE: i32 = 48;
 
 function b3SetRows(rows: StaticArray<f32>, at: i32, v: b3Vec3): void {
 	rows[at] = v.x;
@@ -82,6 +82,7 @@ export function b3UpdateHullSides(hull: b3HullData): void {
 		b3SetRows(edgeRows, at, hull.planes[edge.face].normal);
 		b3SetRows(edgeRows, at + 12, hull.planes[twin.face].normal);
 		b3SetRows(edgeRows, at + 24, b3Sub(points[twin.origin], points[edge.origin]));
+		b3SetRows(edgeRows, at + 36, points[edge.origin]);
 	}
 
 	hull.edgeRows = edgeRows;

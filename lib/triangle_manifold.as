@@ -811,35 +811,65 @@ function b3QueryTriangleAndHullEdges(triangle: b3TriangleData, hull: b3HullData)
 	let hullPoints = b3GetHullPoints(hull);
 	let hullPlanes = b3GetHullPlanes(hull);
 	let edgeCount = hull.edgeCount;
+	let squaredTolerance: f32 = 0.005 * 0.005;
 
 	if (ASC_FEATURE_SIMD) {
 		let zero = f32x4.splat(0.0);
+		let best = f32x4.splat(-FLT_INF);
+		// 4 * hull edge + triangle edge, the order C tests in, which decides between equals
+		let bestPair = i32x4.splat(0);
+		let pairs = i32x4.replace_lane(i32x4.replace_lane(i32x4.replace_lane(i32x4.splat(0), 1, 8), 2, 16), 3, 24);
+
 		let rowEnd = changetype<usize>(hull.edgeRows) + <usize>hull.edgeRows.length * 4;
-		let firstEdge = 0;
 		for (let rows = changetype<usize>(hull.edgeRows); rows < rowEnd; rows += B3_EDGE_ROWS_STRIDE * 4) {
 			let bcd = b3DotRowsL<v128>(rows + 96, triNormal);
-			let masks: FixedArray<i32, 3>;
 			for (let j = 0; j < 3; ++j) {
 				let triEdge = triangleEdges[j];
 				let cab = b3DotRowsL<v128>(rows, triEdge);
 				let dab = b3DotRowsL<v128>(rows + 48, triEdge);
-				let skip = v128.or(f32x4.ge(f32x4.mul(cab, dab), zero), f32x4.le(f32x4.mul(cab, bcd), zero));
-				masks[j] = ~i32x4.bitmask(skip) & 15;
-			}
+				let face = v128.and(f32x4.lt(f32x4.mul(cab, dab), zero), f32x4.gt(f32x4.mul(cab, bcd), zero));
 
-			// C tests the three triangle edges of one hull edge before the next, and keeps the first of equals
-			for (let lanes = masks[0] | masks[1] | masks[2]; lanes != 0; lanes &= lanes - 1) {
-				let lane = ctz(lanes);
-				let i = firstEdge + 2 * lane;
-				for (let j = 0; j < 3; ++j) {
-					if (((masks[j] >> lane) & 1) != 0) {
-						let cab = b3Dot(hullPlanes[hullEdges[i].face].normal, triangleEdges[j]);
-						let dab = b3Dot(hullPlanes[hullEdges[i + 1].face].normal, triangleEdges[j]);
-						b3TestTriangleAndHullEdge(result, i, j, cab, dab, triangleEdges[j], trianglePoints[j], hull);
-					}
+				// Avoid nearly parallel edges that may lead to invalid separation values at the noise floor.
+				let sine = f32x4.pmax(f32x4.mul(dab, dab), f32x4.mul(cab, cab));
+				face = v128.and(face, f32x4.ge(sine, f32x4.splat(squaredTolerance * b3LengthSquared(triEdge))));
+				if (i32x4.bitmask(face) == 0) {
+					continue;
 				}
+
+				// The axis and separation of b3TestTriangleAndHullEdge
+				let t = f32x4.div(cab, f32x4.sub(cab, dab));
+				let s = f32x4.sub(f32x4.splat(1.0), t);
+				let x = f32x4.add(f32x4.mul(s, v128.load(rows)), f32x4.mul(t, v128.load(rows + 48)));
+				let y = f32x4.add(f32x4.mul(s, v128.load(rows + 16)), f32x4.mul(t, v128.load(rows + 64)));
+				let z = f32x4.add(f32x4.mul(s, v128.load(rows + 32)), f32x4.mul(t, v128.load(rows + 80)));
+				let lengthSquared = f32x4.add(f32x4.add(f32x4.mul(x, x), f32x4.mul(y, y)), f32x4.mul(z, z));
+				let scale = f32x4.div(f32x4.splat(1.0), f32x4.sqrt(lengthSquared));
+				scale = v128.and(scale, f32x4.gt(lengthSquared, f32x4.splat(1000.0 * FLT_MIN)));
+
+				let point = trianglePoints[j];
+				let dx = f32x4.sub(f32x4.splat(point.x), v128.load(rows + 144));
+				let dy = f32x4.sub(f32x4.splat(point.y), v128.load(rows + 160));
+				let dz = f32x4.sub(f32x4.splat(point.z), v128.load(rows + 176));
+				x = f32x4.mul(f32x4.mul(scale, x), dx);
+				y = f32x4.mul(f32x4.mul(scale, y), dy);
+				z = f32x4.mul(f32x4.mul(scale, z), dz);
+				let separation = f32x4.add(f32x4.add(x, y), z);
+
+				let better = v128.and(face, f32x4.gt(separation, best));
+				best = v128.bitselect(separation, best, better);
+				bestPair = v128.bitselect(i32x4.add(pairs, i32x4.splat(j)), bestPair, better);
 			}
-			firstEdge += 8;
+			pairs = i32x4.add(pairs, i32x4.splat(32));
+		}
+
+		let lane = b3FirstMaxLane<v128>(best, bestPair);
+		if (b3LaneL<v128>(best, lane) > -FLT_INF) {
+			let pair = b3LaneI32L<v128>(bestPair, lane);
+			let i = pair >> 2;
+			let j = pair & 3;
+			let cab = b3Dot(hullPlanes[hullEdges[i].face].normal, triangleEdges[j]);
+			let dab = b3Dot(hullPlanes[hullEdges[i + 1].face].normal, triangleEdges[j]);
+			b3TestTriangleAndHullEdge(result, i, j, cab, dab, triangleEdges[j], trianglePoints[j], hull);
 		}
 		return result;
 	}
