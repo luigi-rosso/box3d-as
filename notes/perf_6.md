@@ -52,6 +52,9 @@ the first three changes below, for the rest.
   the recycled separations back. `World.collideIndex` counts collide passes, so a group from an older pass reloads.
 - Store impulses reads only the group and writes four contacts at a time with vector stores. It relies on the field
   order of `b3Manifold` and `b3ManifoldPoint`. Scalar builds keep the lane loop. It takes half the instructions it did.
+- `lib/hull_axes.as` runs the search for a hull separating axis on v128 lanes. SIMD builds used to run it on
+  `b3FloatW4`, four plain floats. On village it takes 540k instructions a step, down from 1,330k, against 470k native.
+  Collide there went from 1.31 to 1.09 times native's instructions, and from 1.01 to 0.94 in cycles.
 - Tree nodes are 32 bytes as in C, height and shape index sharing a field, and pairs are found with vector overlap tests.
 - `lib/pair_set.as` replaces the pair hash set. Each shape has a 128 byte row of its lesser partners. The hash set holds
   compound children and what a full row has no room for.
@@ -97,6 +100,9 @@ Collide in instructions per step, ours over native:
 - Skipping round shapes known to be apart from a hull: not built. C runs the full distance search every step, and
   rounding on a nearly flat simplex can report an overlap, so a margin cannot be proved to agree with it.
 
+- Round shapes against each other four at a time: not built. A pair costs what native's does (295 instructions to 278
+  for rain's capsules), and village has about 30 pairs a step.
+
 ## What is left
 
 - Store impulses matches native's instructions, and takes 1.04 times its cycles on large_pyramid and 1.28 on
@@ -105,6 +111,7 @@ Collide in instructions per step, ours over native:
 - Groups keep their place only while the colors before them keep their size. Village keeps 9% of its groups where 37%
   are fully recycled, mesh_drop none of 32%. Prepare is under 3% of the step there in the timed windows.
 - Joint and contact prepare takes 1.2 times native's instructions on rain and 1.4 times on chains, down from 2.0.
-- Collide in village: hulls against round shapes run a full distance search each step, about 1,500 instructions.
+- Collide in village: a hull against a sphere takes 1,450 instructions to native's 1,150, and against a capsule 2,450
+  to 2,130. Most of it is the distance search. The gap is about 1% of the step.
 - Pairs takes 1.1 to 1.3 times native's instructions on village, mesh_drop and joint_grid, down from 1.3 to 1.45. On
   village about a quarter of it is querying the compounds' trees.
