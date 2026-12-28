@@ -50,7 +50,8 @@ the first three changes below, for the rest.
 - A contact group whose contacts were all recycled keeps its lanes from the last step (`flags` and `contactIds` on
   `b3ContactConstraintW4`). Prepare then reads no contact points, only the bodies and the group. Store impulses writes
   the recycled separations back. `World.collideIndex` counts collide passes, so a group from an older pass reloads.
-- Store impulses reads only the group. It writes the contacts' manifolds and no longer loads their point counts.
+- Store impulses reads only the group and writes four contacts at a time with vector stores. It relies on the field
+  order of `b3Manifold` and `b3ManifoldPoint`. Scalar builds keep the lane loop. It takes half the instructions it did.
 - Tree nodes are 32 bytes as in C, height and shape index sharing a field, and pairs are found with vector overlap tests.
 - `lib/pair_set.as` replaces the pair hash set. Each shape has a 128 byte row of its lesser partners. The hash set holds
   compound children and what a full row has no room for.
@@ -98,8 +99,9 @@ Collide in instructions per step, ours over native:
 
 ## What is left
 
-- Store impulses is 1.6 to 1.7 times native on large_pyramid and many_bodies. It now takes the cache misses on the
-  contacts' points that prepare used to.
+- Store impulses matches native's instructions, and takes 1.04 times its cycles on large_pyramid and 1.28 on
+  many_bodies, down from 1.47 and 2.08 in the same run. It probably takes the cache misses on the contacts' points
+  that prepare used to. The whole step went from 0.90 to 0.88 and from 0.95 to 0.91. The table above is older.
 - Groups keep their place only while the colors before them keep their size. Village keeps 9% of its groups where 37%
   are fully recycled, mesh_drop none of 32%. Prepare is under 3% of the step there in the timed windows.
 - Joint and contact prepare takes 1.2 times native's instructions on rain and 1.4 times on chains, down from 2.0.
