@@ -400,13 +400,39 @@ export function setup(): void {
 	}
 }
 
+// lib/joint_wide.as keeps what only the solver reads out of the joints
+function vsolver(x: f32, wide: bool): void {
+	if (wide) {
+		vtag("not-stored");
+	} else {
+		vf32(x);
+	}
+}
+
+function vsolverVec(v: b3Vec3, wide: bool): void {
+	vsolver(v.x, wide);
+	vsolver(v.y, wide);
+	vsolver(v.z, wide);
+}
+
+function vsolverSoft(s: b3Softness, wide: bool): void {
+	vsolver(s.biasRate, wide);
+	vsolver(s.massScale, wide);
+	vsolver(s.impulseScale, wide);
+}
+
 function PrintJointSim(base: b3JointSim): void {
+	let wide = ASC_FEATURE_SIMD != 0 && (base.type == b3_revoluteJoint || base.type == b3_sphericalJoint);
 	vtag("sim");
 	vi32(base.type);
-	vf32(base.invMassA);
-	vf32(base.invMassB);
-	vbool(base.fixedRotation);
-	vsoft(base.constraintSoftness);
+	vsolver(base.invMassA, wide);
+	vsolver(base.invMassB, wide);
+	if (wide) {
+		vtag("not-stored");
+	} else {
+		vbool(base.fixedRotation);
+	}
+	vsolverSoft(base.constraintSoftness, wide);
 	vxf(base.localFrameA);
 	vxf(base.localFrameB);
 	vend();
@@ -496,8 +522,8 @@ function PrintJointSim(base: b3JointSim): void {
 			vvec(j.rotationAxisZ);
 			vvec(j.perpAxisX);
 			vvec(j.perpAxisY);
-			vf32(j.axialMass);
-			vsoft(j.springSoftness);
+			vsolver(j.axialMass, wide);
+			vsolverSoft(j.springSoftness, wide);
 			vend();
 			break;
 		}
@@ -513,9 +539,9 @@ function PrintJointSim(base: b3JointSim): void {
 			vf32(j.swingImpulse);
 			vvec(j.swingAxis);
 			vvec(j.twistJacobian);
-			vf32(j.swingMass);
-			vf32(j.twistMass);
-			vvec(j.rotationMass.cy);
+			vsolver(j.swingMass, wide);
+			vsolver(j.twistMass, wide);
+			vsolverVec(j.rotationMass.cy, wide);
 			vend();
 			break;
 		}

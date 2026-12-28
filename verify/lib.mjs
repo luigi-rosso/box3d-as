@@ -113,6 +113,15 @@ function differsOnlyInNaN(expected, actual) {
   return true;
 }
 
+// A driver prints this for a value a SIMD build does not store
+const NOT_STORED = 'not-stored';
+
+function dropNotStored(expected, actual) {
+  if (!actual.includes(NOT_STORED)) return expected;
+  const a = actual.split(' ');
+  return expected.split(' ').map((t, i) => (a[i] === NOT_STORED ? NOT_STORED : t)).join(' ');
+}
+
 // Compares line by line and prints the first maxShown mismatches, each with
 // the context lines before it. nanEqual lets any NaN match any NaN: clang may
 // commute an operation whose operands are both NaN, which picks the other
@@ -124,8 +133,8 @@ export function compareLines(name, expected, actual, { maxShown = 10, context = 
   let tokens = 0;
   const n = Math.min(expected.length, actual.length);
   for (let i = 0; i < n; ++i) {
-    const e = expected[i];
     const a = actual[i];
+    const e = dropNotStored(expected[i], a);
     tokens += e.length === 0 ? 0 : e.split(' ').length;
     if (e === a) continue;
     if (nanEqual && differsOnlyInNaN(e, a)) {

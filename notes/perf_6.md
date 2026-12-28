@@ -53,8 +53,10 @@ the first three changes below, for the rest.
 - Tree nodes are 32 bytes as in C, height and shape index sharing a field, and pairs are found with vector overlap tests.
 - `lib/pair_set.as` replaces the pair hash set. Each shape has a 128 byte row of its lesser partners. The hash set holds
   compound children and what a full row has no room for.
-- Plain ball joints are prepared four at a time from their bodies. Nothing outside the solver reads what the scalar
-  prepare leaves in them.
+- Ball joints and hinges are prepared four at a time from their bodies, limits, springs and motors included. Store
+  writes back only what is read outside the solver: impulses, the hinge's axis and frames, and the ball joint's swing
+  axis and twist Jacobian. `verify/as/joints.as` marks the other prepared fields as not stored on SIMD builds, and
+  the scalar build still compares them.
 - Hulls keep their side planes, edge directions and edge rows in groups of four (`lib/hull_sides.as`, filled wherever a
   hull is built). A face is clipped only by the sides some corner is beyond. 84% of side clips in village and 66% in
   mesh_drop cut nothing.
@@ -91,6 +93,6 @@ Collide in instructions per step, ours over native:
   contacts' points that prepare used to.
 - Groups keep their place only while the colors before them keep their size. Village keeps 9% of its groups where 37%
   are fully recycled, mesh_drop none of 32%. Prepare is under 3% of the step there in the timed windows.
-- Joints with limits, springs or motors, and hinges, still run the scalar prepare first: 2.3 times native on rain.
+- Joint and contact prepare takes 1.2 times native's instructions on rain and 1.4 times on chains, down from 2.0.
 - Collide in village: hulls against round shapes run a full distance search each step, about 1,500 instructions.
 - Pairs takes 1.2 to 1.5 times native's instructions.

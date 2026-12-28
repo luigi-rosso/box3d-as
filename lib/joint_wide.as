@@ -5,12 +5,13 @@
 
 import { B3_NULL_INDEX, FLT_MAX, FLT_MIN } from "./core";
 import { b3ArrayData, b3BodySim, b3BodyState, b3StateAddress, b3_dynamicFlag, b3_identityStates } from "./body";
-import { b3JointSim, b3PrepareJoint, b3RevoluteJointSim, b3SphericalJoint, b3SphericalJointSim } from "./joint";
+import { b3JointSim, b3PrepareJoint, b3RevoluteJoint, b3RevoluteJointSim, b3SphericalJoint, b3SphericalJointSim } from "./joint";
 import { b3MinFloat, b3Quat, b3Transform, b3Vec3 } from "./math_functions";
 import { b3_awakeSet } from "./physics_world";
 import { b3FloatW4, b3SetLoadL, b3TransposeL } from "./simd";
 import { b3MakeSoft, b3Softness, b3StepContext } from "./solver";
-import { b3SphericalAngularImpulse } from "./spherical_joint";
+import { b3ClearRevoluteImpulses } from "./revolute_joint";
+import { b3ClearSphericalImpulses, b3SphericalAngularImpulse } from "./spherical_joint";
 import { b3JointType, b3_revoluteJoint, b3_sphericalJoint } from "./types";
 import {
 	QuatV,
@@ -251,22 +252,24 @@ function updateSphericalGeometry<T>(angular: usize, dqA: QuatV<T>, dqB: QuatV<T>
 	v128.store(angular + SP_SWINGANGLE, swingAngle(relQ));
 }
 
+// Half the axis of frame A turned by relQ, as b3PrepareRevoluteJoint has it
+@inline function perpAxis<T>(quatA: QuatV<T>, relQ: QuatV<T>, axis: Vec3V<T>): Vec3V<T> {
+	return scale(f32x4.splat(0.5), rotateVec(quatA, addVec(scale(relQ.s, axis), cross(relQ.v, axis))));
+}
+
 function updateRevoluteGeometry<T>(group: usize, angular: usize, dqA: QuatV<T>, dqB: QuatV<T>): void {
 	let quatA = mulQuat(dqA, loadQuat<T>(angular + JA_FRAMEAQ));
 	let quatB = mulQuat(dqB, loadQuat<T>(angular + JA_FRAMEBQ));
 	let zero = f32x4.splat(0.0);
 	let one = f32x4.splat(1.0);
-	let half = f32x4.splat(0.5);
 	let relQ = invMulQuat(quatA, negateQuatIf(f32x4.lt(dotQuat(quatA, quatB), zero), quatB));
 
 	v128.store(angular + JA_ANGLE, twistAngle(relQ));
 	v128.store(angular + RV_TILT, relQ.v.x);
 	v128.store(angular + RV_TILT + 16, relQ.v.y);
 
-	let axisX = Vec3V<T>(one, zero, zero);
-	let axisY = Vec3V<T>(zero, one, zero);
-	let x = scale(half, rotateVec(quatA, addVec(scale(relQ.s, axisX), cross(relQ.v, axisX))));
-	let y = scale(half, rotateVec(quatA, addVec(scale(relQ.s, axisY), cross(relQ.v, axisY))));
+	let x = perpAxis(quatA, relQ, Vec3V<T>(one, zero, zero));
+	let y = perpAxis(quatA, relQ, Vec3V<T>(zero, one, zero));
 	storeVec(angular + RV_PERPX, x);
 	storeVec(angular + RV_PERPY, y);
 
@@ -395,79 +398,6 @@ export function b3SortJointGroups(
 	store<i32>(p, on ? -1 : 0);
 }
 
-@inline function storeLaneQuat(p: usize, q: b3Quat): void {
-	storeLane(p, q.v);
-	store<f32>(p + 48, q.s);
-}
-
-function prepareSphericalLane(lane: usize, base: b3JointSim, context: b3StepContext): void {
-	let sim = changetype<b3SphericalJointSim>(base);
-	ref joint = sim.sphericalJoint;
-	let turns = !base.fixedRotation;
-	storeMask(
-		lane + JA_ENABLED,
-		turns && (joint.enableSpring || joint.enableMotor || joint.enableTwistLimit || joint.enableConeLimit)
-	);
-	storeMask(lane + JA_SPRING, turns && joint.enableSpring);
-	storeMask(lane + JA_MOTOR, turns && joint.enableMotor);
-	storeMask(lane + SP_TWIST, turns && joint.enableTwistLimit);
-	storeMask(lane + SP_CONE, turns && joint.enableConeLimit);
-	storeLaneQuat(lane + JA_FRAMEAQ, joint.frameA.q);
-	storeLaneQuat(lane + JA_FRAMEBQ, joint.frameB.q);
-	store<f32>(lane + JA_SPRINGBIASRATE, joint.springSoftness.biasRate);
-	store<f32>(lane + JA_SPRINGMASS, joint.springSoftness.massScale);
-	store<f32>(lane + JA_SPRINGIMPULSE, joint.springSoftness.impulseScale);
-	store<f32>(lane + JA_MAXMOTOR, joint.maxMotorTorque * context.h);
-	store<f32>(lane + JA_LOWERANGLE, joint.lowerTwistAngle);
-	store<f32>(lane + JA_UPPERANGLE, joint.upperTwistAngle);
-	store<f32>(lane + JA_LOWERIMPULSE, joint.lowerTwistImpulse);
-	store<f32>(lane + JA_UPPERIMPULSE, joint.upperTwistImpulse);
-	storeLane(lane + SP_SPRINGSUM, joint.springImpulse);
-	storeLane(lane + SP_MOTORSUM, joint.motorImpulse);
-	store<f32>(lane + SP_SWINGSUM, joint.swingImpulse);
-	storeLaneQuat(lane + SP_TARGET, joint.targetRotation);
-	storeLane(lane + SP_MOTORVELOCITY, joint.motorVelocity);
-	store<f32>(lane + SP_CONEANGLE, joint.coneAngle);
-	storeLane(lane + SP_SWINGAXIS, joint.swingAxis);
-	storeLane(lane + SP_TWISTJACOBIAN, joint.twistJacobian);
-	storeLane(lane + SP_ROTATIONMASS, joint.rotationMass.cx);
-	storeLane(lane + SP_ROTATIONMASS + 48, joint.rotationMass.cy);
-	storeLane(lane + SP_ROTATIONMASS + 96, joint.rotationMass.cz);
-	store<f32>(lane + SP_SWINGMASS, joint.swingMass);
-	store<f32>(lane + SP_TWISTMASS, joint.twistMass);
-}
-
-function prepareRevoluteLane(lane: usize, base: b3JointSim, context: b3StepContext): void {
-	let sim = changetype<b3RevoluteJointSim>(base);
-	ref joint = sim.revoluteJoint;
-	let turns = !base.fixedRotation;
-	storeMask(lane + JA_ENABLED, turns && (joint.enableSpring || joint.enableMotor || joint.enableLimit));
-	storeMask(lane + JA_SPRING, turns && joint.enableSpring);
-	storeMask(lane + JA_MOTOR, turns && joint.enableMotor);
-	storeMask(lane + RV_LIMIT, turns && joint.enableLimit);
-	storeMask(lane + RV_TURNS, turns);
-	storeLaneQuat(lane + JA_FRAMEAQ, joint.frameA.q);
-	storeLaneQuat(lane + JA_FRAMEBQ, joint.frameB.q);
-	store<f32>(lane + JA_SPRINGBIASRATE, joint.springSoftness.biasRate);
-	store<f32>(lane + JA_SPRINGMASS, joint.springSoftness.massScale);
-	store<f32>(lane + JA_SPRINGIMPULSE, joint.springSoftness.impulseScale);
-	store<f32>(lane + JA_MAXMOTOR, joint.maxMotorTorque * context.h);
-	store<f32>(lane + JA_LOWERANGLE, joint.lowerAngle);
-	store<f32>(lane + JA_UPPERANGLE, joint.upperAngle);
-	store<f32>(lane + JA_LOWERIMPULSE, joint.lowerImpulse);
-	store<f32>(lane + JA_UPPERIMPULSE, joint.upperImpulse);
-	store<f32>(lane + RV_SPRINGSUM, joint.springImpulse);
-	store<f32>(lane + RV_MOTORSUM, joint.motorImpulse);
-	store<f32>(lane + RV_PERPIMPULSE, joint.perpImpulse.x);
-	store<f32>(lane + RV_PERPIMPULSE + 16, joint.perpImpulse.y);
-	store<f32>(lane + RV_MOTORSPEED, joint.motorSpeed);
-	store<f32>(lane + RV_TARGETANGLE, joint.targetAngle);
-	store<f32>(lane + RV_AXIALMASS, joint.axialMass);
-	storeLane(lane + RV_AXIS, joint.rotationAxisZ);
-	storeLane(lane + RV_AXISX, joint.perpAxisX);
-	storeLane(lane + RV_AXISY, joint.perpAxisY);
-}
-
 // The kernel for a group whose joints are all of the type of kind
 function groupKind(kind: i32, group: ref b3JointGroup): i32 {
 	let plain = kind == b3_sphericalGroup;
@@ -485,29 +415,34 @@ function groupKind(kind: i32, group: ref b3JointGroup): i32 {
 	return plain ? b3_pointGroup : kind;
 }
 
-// After the scalar prepare of the group's joints
 const BSIM_ROTATION = offsetof<b3BodySim>("transform") + offsetof<b3Transform>("q");
 const BSIM_CENTER = offsetof<b3BodySim>("center");
 const BSIM_LOCALCENTER = offsetof<b3BodySim>("localCenter");
 const BSIM_INVMASS = offsetof<b3BodySim>("invMass");
 const BSIM_INVINERTIA = offsetof<b3BodySim>("invInertiaWorld");
 
+const SPHERICAL = offsetof<b3SphericalJointSim>("sphericalJoint");
+const REVOLUTE = offsetof<b3RevoluteJointSim>("revoluteJoint");
+
 // Stand in for the bodies and joints of empty lanes
 const s_zeroSims = new StaticArray<b3BodySim>(1);
-const s_zeroJoint = new b3SphericalJointSim();
+const s_zeroJoint = new StaticArray<u8>(<i32>(SPHERICAL + sizeof<b3SphericalJoint>() + REVOLUTE + sizeof<b3RevoluteJoint>()));
 
 @inline function gatherRows<T>(p: ref FixedArray<usize, 4>, offset: usize): QuatV<T> {
 	let c = b3TransposeL<T>(v128.load(p[0] + offset), v128.load(p[1] + offset), v128.load(p[2] + offset), v128.load(p[3] + offset));
 	return QuatV<T>(Vec3V<T>(c.c0, c.c1, c.c2), c.c3);
 }
 
+@inline function storeQuat<T>(p: usize, q: QuatV<T>): void {
+	storeVec(p, q.v);
+	v128.store(p + 48, q.s);
+}
+
 // Loads a body's masses into the group and returns its rotated anchor
-function preparePointBody<T>(sims: ref FixedArray<usize, 4>, joints: ref FixedArray<usize, 4>, localFrame: usize, invMass: usize, invInertia: usize): Vec3V<T> {
+function prepareBody<T>(sims: ref FixedArray<usize, 4>, joints: ref FixedArray<usize, 4>, localFrame: usize, invMass: usize, invInertia: usize): Vec3V<T> {
 	v128.store(invMass, b3SetLoadL<T>(sims[0] + BSIM_INVMASS, sims[1] + BSIM_INVMASS, sims[2] + BSIM_INVMASS, sims[3] + BSIM_INVMASS));
 	for (let row: usize = 0; row < 2; ++row) {
-		let m = gatherRows<T>(sims, BSIM_INVINERTIA + 16 * row);
-		storeVec(invInertia + 64 * row, m.v);
-		v128.store(invInertia + 64 * row + 48, m.s);
+		storeQuat(invInertia + 64 * row, gatherRows<T>(sims, BSIM_INVINERTIA + 16 * row));
 	}
 	let last = BSIM_INVINERTIA + 32;
 	v128.store(invInertia + 128, b3SetLoadL<T>(sims[0] + last, sims[1] + last, sims[2] + last, sims[3] + last));
@@ -516,9 +451,179 @@ function preparePointBody<T>(sims: ref FixedArray<usize, 4>, joints: ref FixedAr
 	return rotateVec(gatherRows<T>(sims, BSIM_ROTATION), anchor);
 }
 
-// b3PrepareSphericalJoint for joints with no spring, motor or limit. The solver is all that reads what it would store
-// in the joints, so it goes in the group alone.
-function preparePointGroup<T>(record: ref b3JointGroup, group: usize, context: b3StepContext): void {
+@inline function frameRotation<T>(sims: ref FixedArray<usize, 4>, joints: ref FixedArray<usize, 4>, localFrame: usize): QuatV<T> {
+	return mulQuat(gatherRows<T>(sims, BSIM_ROTATION), gatherRows<T>(joints, localFrame + offsetof<b3Transform>("q")));
+}
+
+@inline function axisZ<T>(q: QuatV<T>): Vec3V<T> {
+	let zero = f32x4.splat(0.0);
+	return rotateVec(q, Vec3V<T>(zero, zero, f32x4.splat(1.0)));
+}
+
+// One over the inertia sum about an axis, zero when there is none
+@inline function axisMass<T>(group: usize, axis: Vec3V<T>): T {
+	let k = dot(axis, mulInertiaSum(group, axis));
+	return v128.and(f32x4.gt(k, f32x4.splat(0.0)), f32x4.div(f32x4.splat(1.0), k));
+}
+
+@inline function normalize<T>(a: Vec3V<T>): Vec3V<T> {
+	let lengthSquared = dot(a, a);
+	let s = f32x4.div(f32x4.splat(1.0), f32x4.sqrt(lengthSquared));
+	let valid = f32x4.gt(lengthSquared, f32x4.splat(1000.0 * FLT_MIN));
+	return Vec3V<T>(v128.and(valid, mul(s, a.x)), v128.and(valid, mul(s, a.y)), v128.and(valid, mul(s, a.z)));
+}
+
+@inline function maskSlot<T>(p: usize, mask: T): void {
+	v128.store(p, v128.and(v128.load(p), mask));
+}
+
+function prepareSphericalLane(lane: usize, joint: ref b3SphericalJoint, context: b3StepContext): void {
+	storeMask(
+		lane + JA_ENABLED,
+		joint.enableSpring || joint.enableMotor || joint.enableTwistLimit || joint.enableConeLimit
+	);
+	storeMask(lane + JA_SPRING, joint.enableSpring);
+	storeMask(lane + JA_MOTOR, joint.enableMotor);
+	storeMask(lane + SP_TWIST, joint.enableTwistLimit);
+	storeMask(lane + SP_CONE, joint.enableConeLimit);
+	let softness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
+	store<f32>(lane + JA_SPRINGBIASRATE, softness.biasRate);
+	store<f32>(lane + JA_SPRINGMASS, softness.massScale);
+	store<f32>(lane + JA_SPRINGIMPULSE, softness.impulseScale);
+	store<f32>(lane + JA_MAXMOTOR, joint.maxMotorTorque * context.h);
+}
+
+function prepareRevoluteLane(lane: usize, joint: ref b3RevoluteJoint, context: b3StepContext): void {
+	storeMask(lane + JA_ENABLED, joint.enableSpring || joint.enableMotor || joint.enableLimit);
+	storeMask(lane + JA_SPRING, joint.enableSpring);
+	storeMask(lane + JA_MOTOR, joint.enableMotor);
+	storeMask(lane + RV_LIMIT, joint.enableLimit);
+	let softness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
+	store<f32>(lane + JA_SPRINGBIASRATE, softness.biasRate);
+	store<f32>(lane + JA_SPRINGMASS, softness.massScale);
+	store<f32>(lane + JA_SPRINGIMPULSE, softness.impulseScale);
+	store<f32>(lane + JA_MAXMOTOR, joint.maxMotorTorque * context.h);
+}
+
+// The rest of b3PrepareSphericalJoint, once the frames and enabled parts are in the slots
+function prepareSphericalAngular<T>(joints: ref FixedArray<usize, 4>, group: usize, angular: usize): void {
+	storeVec(angular + SP_SPRINGSUM, gatherRows<T>(joints, SPHERICAL + offsetof<b3SphericalJoint>("springImpulse")).v);
+	storeVec(angular + SP_MOTORSUM, gatherRows<T>(joints, SPHERICAL + offsetof<b3SphericalJoint>("motorImpulse")).v);
+	storeVec(angular + SP_MOTORVELOCITY, gatherRows<T>(joints, SPHERICAL + offsetof<b3SphericalJoint>("motorVelocity")).v);
+	storeQuat(angular + SP_TARGET, gatherRows<T>(joints, SPHERICAL + offsetof<b3SphericalJoint>("targetRotation")));
+	// The lower, upper and swing fields are neighbors
+	let impulses = gatherRows<T>(joints, SPHERICAL + offsetof<b3SphericalJoint>("lowerTwistImpulse")).v;
+	v128.store(angular + JA_LOWERIMPULSE, impulses.x);
+	v128.store(angular + JA_UPPERIMPULSE, impulses.y);
+	v128.store(angular + SP_SWINGSUM, impulses.z);
+	let angles = gatherRows<T>(joints, SPHERICAL + offsetof<b3SphericalJoint>("lowerTwistAngle")).v;
+	v128.store(angular + JA_LOWERANGLE, angles.x);
+	v128.store(angular + JA_UPPERANGLE, angles.y);
+	v128.store(angular + SP_CONEANGLE, angles.z);
+
+	let quatA = loadQuat<T>(angular + JA_FRAMEAQ);
+	let quatB = loadQuat<T>(angular + JA_FRAMEBQ);
+	let coneAxis = axisZ(quatA);
+	let swingAxis = normalize(cross(coneAxis, axisZ(quatB)));
+	v128.store(angular + SP_SWINGMASS, axisMass(group, swingAxis));
+
+	let relQ = invMulQuat(quatA, quatB);
+	let tanThetaOver2 = f32x4.sqrt(f32x4.div(
+		add(mul(relQ.v.x, relQ.v.x), mul(relQ.v.y, relQ.v.y)),
+		add(mul(relQ.v.z, relQ.v.z), mul(relQ.s, relQ.s))
+	));
+	let twistJacobian = mulAdd(coneAxis, tanThetaOver2, cross(swingAxis, coneAxis));
+	v128.store(angular + SP_TWISTMASS, axisMass(group, twistJacobian));
+
+	// A joint without the limit keeps its last axis, which the warm start reads
+	let oldSwing = gatherRows<T>(joints, SPHERICAL + offsetof<b3SphericalJoint>("swingAxis")).v;
+	let oldTwist = gatherRows<T>(joints, SPHERICAL + offsetof<b3SphericalJoint>("twistJacobian")).v;
+	twistJacobian = selectVec(v128.load(angular + SP_TWIST), twistJacobian, oldTwist);
+	storeVec(angular + SP_SWINGAXIS, selectVec(v128.load(angular + SP_CONE), swingAxis, oldSwing));
+	storeVec(angular + SP_TWISTJACOBIAN, twistJacobian);
+	storeVec(angular + SP_TWISTRESPONSE, mulInertiaSum(group, twistJacobian));
+
+	// b3InvertMatrix
+	let cX = addVec(loadVec<T>(group + JG_INVIA), loadVec<T>(group + JG_INVIB));
+	let cY = addVec(loadVec<T>(group + JG_INVIA + 48), loadVec<T>(group + JG_INVIB + 48));
+	let cZ = addVec(loadVec<T>(group + JG_INVIA + 96), loadVec<T>(group + JG_INVIB + 96));
+	let rX = cross(cY, cZ);
+	let det = dot(cX, rX);
+	let invDet = v128.and(f32x4.gt(det, f32x4.splat(1000.0 * FLT_MIN)), f32x4.div(f32x4.splat(1.0), det));
+	rX = scale(invDet, rX);
+	let rY = scale(invDet, cross(cZ, cX));
+	let rZ = scale(invDet, cross(cX, cY));
+	storeVec(angular + SP_ROTATIONMASS, Vec3V<T>(rX.x, rY.x, rZ.x));
+	storeVec(angular + SP_ROTATIONMASS + 48, Vec3V<T>(rX.y, rY.y, rZ.y));
+	storeVec(angular + SP_ROTATIONMASS + 96, Vec3V<T>(rX.z, rY.z, rZ.z));
+}
+
+// The rest of b3PrepareRevoluteJoint, once the frames and enabled parts are in the slots
+function prepareRevoluteAngular<T>(joints: ref FixedArray<usize, 4>, group: usize, angular: usize): void {
+	// Both sets of four fields are neighbors
+	let impulses = gatherRows<T>(joints, REVOLUTE + offsetof<b3RevoluteJoint>("springImpulse"));
+	v128.store(angular + RV_SPRINGSUM, impulses.v.x);
+	v128.store(angular + RV_MOTORSUM, impulses.v.y);
+	v128.store(angular + JA_LOWERIMPULSE, impulses.v.z);
+	v128.store(angular + JA_UPPERIMPULSE, impulses.s);
+	let targets = gatherRows<T>(joints, REVOLUTE + offsetof<b3RevoluteJoint>("motorSpeed"));
+	v128.store(angular + RV_MOTORSPEED, targets.v.x);
+	v128.store(angular + RV_TARGETANGLE, targets.v.y);
+	v128.store(angular + JA_LOWERANGLE, targets.v.z);
+	v128.store(angular + JA_UPPERANGLE, targets.s);
+	let perpImpulse = gatherRows<T>(joints, REVOLUTE + offsetof<b3RevoluteJoint>("perpImpulse")).v;
+	v128.store(angular + RV_PERPIMPULSE, perpImpulse.x);
+	v128.store(angular + RV_PERPIMPULSE + 16, perpImpulse.y);
+
+	let quatA = loadQuat<T>(angular + JA_FRAMEAQ);
+	let axis = axisZ(quatA);
+	storeVec(angular + RV_AXIS, axis);
+	v128.store(angular + RV_AXIALMASS, axisMass(group, axis));
+
+	let relQ = invMulQuat(quatA, loadQuat<T>(angular + JA_FRAMEBQ));
+	let zero = f32x4.splat(0.0);
+	let one = f32x4.splat(1.0);
+	storeVec(angular + RV_AXISX, perpAxis(quatA, relQ, Vec3V<T>(one, zero, zero)));
+	storeVec(angular + RV_AXISY, perpAxis(quatA, relQ, Vec3V<T>(zero, one, zero)));
+
+	let gA = mulMV(group + JG_INVIA, axis);
+	let gB = mulMV(group + JG_INVIB, axis);
+	storeVec(angular + RV_AXISA, gA);
+	storeVec(angular + RV_AXISB, gB);
+	v128.store(angular + RV_AXIALK, dot(axis, addVec(gA, gB)));
+}
+
+// Only joints that can turn have enabled parts
+function maskFixedRotation<T>(kind: i32, group: usize, angular: usize): void {
+	let cY = addVec(loadVec<T>(group + JG_INVIA + 48), loadVec<T>(group + JG_INVIB + 48));
+	let cZ = addVec(loadVec<T>(group + JG_INVIA + 96), loadVec<T>(group + JG_INVIB + 96));
+	let det = dot(addVec(loadVec<T>(group + JG_INVIA), loadVec<T>(group + JG_INVIB)), cross(cY, cZ));
+	let turns = v128.not(f32x4.lt(det, f32x4.splat(1000.0 * FLT_MIN)));
+	maskSlot(angular + JA_ENABLED, turns);
+	maskSlot(angular + JA_SPRING, turns);
+	maskSlot(angular + JA_MOTOR, turns);
+	if (kind == b3_sphericalGroup) {
+		maskSlot(angular + SP_TWIST, turns);
+		maskSlot(angular + SP_CONE, turns);
+	} else {
+		maskSlot(angular + RV_LIMIT, turns);
+		v128.store(angular + RV_TURNS, turns);
+	}
+}
+
+// b3PrepareJoint for four joints, straight from their bodies. What it would store in the joints goes in the group
+// alone, and b3StoreJointGroups writes back what is read outside the solver.
+export function b3PrepareJointGroup<T>(record: ref b3JointGroup, group: usize, angular: usize, context: b3StepContext): void {
+	let kind = groupKind(record.kind, record);
+	record.kind = kind;
+	let count = record.count;
+	if (kind == b3_scalarGroup) {
+		for (let i = 0; i < count; ++i) {
+			b3PrepareJoint(changetype<b3JointSim>(record.joints[i]), context);
+		}
+		return;
+	}
+
 	let world = context.world;
 	let simsA: FixedArray<usize, 4>;
 	let simsB: FixedArray<usize, 4>;
@@ -527,13 +632,15 @@ function preparePointGroup<T>(record: ref b3JointGroup, group: usize, context: b
 	let dampingRatio: f32 = 0.0;
 	let softness = b3Softness();
 
-	if (record.count < B3_JOINT_GROUP) {
+	if (count < B3_JOINT_GROUP) {
+		// Lanes with no joint have no mass, no enabled part, and states nothing writes
 		memory.fill(group + JG_INVMASSA, 0, sizeof<b3JointGroup>() - JG_INVMASSA);
+		memory.fill(angular, 0, sizeof<b3JointAngularGroup>());
 	}
 
 	for (let i = 0; i < B3_JOINT_GROUP; ++i) {
 		let lane = group + 4 * <usize>i;
-		if (i >= record.count) {
+		if (i >= count) {
 			simsA[i] = changetype<usize>(s_zeroSims);
 			simsB[i] = changetype<usize>(s_zeroSims);
 			joints[i] = changetype<usize>(s_zeroJoint);
@@ -560,101 +667,46 @@ function preparePointGroup<T>(record: ref b3JointGroup, group: usize, context: b
 		store<f32>(lane + JG_MASSSCALE, softness.massScale);
 		store<f32>(lane + JG_IMPULSESCALE, softness.impulseScale);
 
-		let sim = changetype<b3SphericalJointSim>(base);
-		ref joint = sim.sphericalJoint;
-		storeLane(lane + JG_ANGULARIMPULSE, b3SphericalAngularImpulse(joint));
-	}
-
-	let frameA = preparePointBody<T>(simsA, joints, offsetof<b3JointSim>("localFrameA"), group + JG_INVMASSA, group + JG_INVIA);
-	let frameB = preparePointBody<T>(simsB, joints, offsetof<b3JointSim>("localFrameB"), group + JG_INVMASSB, group + JG_INVIB);
-	storeVec(group + JG_FRAMEA, frameA);
-	storeVec(group + JG_FRAMEB, frameB);
-	storeVec(group + JG_DELTACENTER, subVec(gatherRows<T>(simsB, BSIM_CENTER).v, gatherRows<T>(simsA, BSIM_CENTER).v));
-	let linearImpulse = offsetof<b3SphericalJointSim>("sphericalJoint") + offsetof<b3SphericalJoint>("linearImpulse");
-	storeVec(group + JG_LINEARIMPULSE, gatherRows<T>(joints, linearImpulse).v);
-}
-
-export function b3PrepareJointGroup<T>(record: ref b3JointGroup, group: usize, angular: usize, context: b3StepContext): void {
-	let kind = groupKind(record.kind, record);
-	record.kind = kind;
-
-	// Without warm starting the scalar prepare also clears the joints' impulses
-	if (kind == b3_pointGroup && context.enableWarmStarting) {
-		preparePointGroup<T>(record, group, context);
-		updateGeometry<T>(kind, group, angular);
-		return;
-	}
-
-	let count = record.count;
-	for (let i = 0; i < count; ++i) {
-		b3PrepareJoint(changetype<b3JointSim>(record.joints[i]), context);
-	}
-	if (kind == b3_scalarGroup) {
-		return;
-	}
-
-	if (count < B3_JOINT_GROUP) {
-		// Lanes with no joint have no mass, no enabled part, and states nothing writes
-		memory.fill(group + JG_INVMASSA, 0, sizeof<b3JointGroup>() - JG_INVMASSA);
-		memory.fill(angular, 0, sizeof<b3JointAngularGroup>());
-		for (let i = count; i < B3_JOINT_GROUP; ++i) {
-			record.statesA[i] = changetype<usize>(b3_identityStates);
-			record.statesB[i] = changetype<usize>(b3_identityStates);
-		}
-	}
-
-	for (let i = 0; i < count; ++i) {
-		let base = changetype<b3JointSim>(record.joints[i]);
-		let lane = group + 4 * <usize>i;
-
-		store<f32>(lane + JG_INVMASSA, base.invMassA);
-		store<f32>(lane + JG_INVMASSB, base.invMassB);
-		storeLane(lane + JG_INVIA, base.invIA.cx);
-		storeLane(lane + JG_INVIA + 48, base.invIA.cy);
-		storeLane(lane + JG_INVIA + 96, base.invIA.cz);
-		storeLane(lane + JG_INVIB, base.invIB.cx);
-		storeLane(lane + JG_INVIB + 48, base.invIB.cy);
-		storeLane(lane + JG_INVIB + 96, base.invIB.cz);
-		store<f32>(lane + JG_BIASRATE, base.constraintSoftness.biasRate);
-		store<f32>(lane + JG_MASSSCALE, base.constraintSoftness.massScale);
-		store<f32>(lane + JG_IMPULSESCALE, base.constraintSoftness.impulseScale);
-
 		if (kind == b3_revoluteGroup) {
 			let sim = changetype<b3RevoluteJointSim>(base);
 			ref joint = sim.revoluteJoint;
-			store<usize>(lane + JG_STATESA, b3StateAddress(context.states, joint.indexA));
-			store<usize>(lane + JG_STATESB, b3StateAddress(context.states, joint.indexB));
-			storeLane(lane + JG_FRAMEA, joint.frameA.p);
-			storeLane(lane + JG_FRAMEB, joint.frameB.p);
-			storeLane(lane + JG_DELTACENTER, joint.deltaCenter);
-			storeLane(lane + JG_LINEARIMPULSE, joint.linearImpulse);
-			prepareRevoluteLane(angular + 4 * <usize>i, base, context);
+			if (context.enableWarmStarting == false) {
+				b3ClearRevoluteImpulses(joint);
+			}
+			prepareRevoluteLane(angular + 4 * <usize>i, joint, context);
 		} else {
 			let sim = changetype<b3SphericalJointSim>(base);
 			ref joint = sim.sphericalJoint;
-			store<usize>(lane + JG_STATESA, b3StateAddress(context.states, joint.indexA));
-			store<usize>(lane + JG_STATESB, b3StateAddress(context.states, joint.indexB));
-			storeLane(lane + JG_FRAMEA, joint.frameA.p);
-			storeLane(lane + JG_FRAMEB, joint.frameB.p);
-			storeLane(lane + JG_DELTACENTER, joint.deltaCenter);
-			storeLane(lane + JG_LINEARIMPULSE, joint.linearImpulse);
+			if (context.enableWarmStarting == false) {
+				b3ClearSphericalImpulses(joint);
+			}
 			if (kind == b3_pointGroup) {
 				storeLane(lane + JG_ANGULARIMPULSE, b3SphericalAngularImpulse(joint));
 			} else {
-				prepareSphericalLane(angular + 4 * <usize>i, base, context);
+				prepareSphericalLane(angular + 4 * <usize>i, joint, context);
 			}
 		}
 	}
 
-	if (kind == b3_sphericalGroup) {
-		storeVec(angular + SP_TWISTRESPONSE, mulInertiaSum(group, loadVec<T>(angular + SP_TWISTJACOBIAN)));
-	} else if (kind == b3_revoluteGroup) {
-		let axis = loadVec<T>(angular + RV_AXIS);
-		let gA = mulMV(group + JG_INVIA, axis);
-		let gB = mulMV(group + JG_INVIB, axis);
-		storeVec(angular + RV_AXISA, gA);
-		storeVec(angular + RV_AXISB, gB);
-		v128.store(angular + RV_AXIALK, dot(axis, addVec(gA, gB)));
+	let localFrameA = offsetof<b3JointSim>("localFrameA");
+	let localFrameB = offsetof<b3JointSim>("localFrameB");
+	storeVec(group + JG_FRAMEA, prepareBody<T>(simsA, joints, localFrameA, group + JG_INVMASSA, group + JG_INVIA));
+	storeVec(group + JG_FRAMEB, prepareBody<T>(simsB, joints, localFrameB, group + JG_INVMASSB, group + JG_INVIB));
+	storeVec(group + JG_DELTACENTER, subVec(gatherRows<T>(simsB, BSIM_CENTER).v, gatherRows<T>(simsA, BSIM_CENTER).v));
+	let linearImpulse = kind == b3_revoluteGroup
+		? REVOLUTE + offsetof<b3RevoluteJoint>("linearImpulse")
+		: SPHERICAL + offsetof<b3SphericalJoint>("linearImpulse");
+	storeVec(group + JG_LINEARIMPULSE, gatherRows<T>(joints, linearImpulse).v);
+
+	if (kind != b3_pointGroup) {
+		storeQuat(angular + JA_FRAMEAQ, frameRotation<T>(simsA, joints, localFrameA));
+		storeQuat(angular + JA_FRAMEBQ, frameRotation<T>(simsB, joints, localFrameB));
+		if (kind == b3_sphericalGroup) {
+			prepareSphericalAngular<T>(joints, group, angular);
+		} else {
+			prepareRevoluteAngular<T>(joints, group, angular);
+		}
+		maskFixedRotation<T>(kind, group, angular);
 	}
 
 	updateGeometry<T>(kind, group, angular);
@@ -973,6 +1025,10 @@ export function b3SolveJointGroup<T>(kind: i32, group: usize, angular: usize, in
 	return b3Vec3(load<f32>(p), load<f32>(p + 16), load<f32>(p + 32));
 }
 
+@inline function loadLaneQuat(p: usize): b3Quat {
+	return b3Quat(loadLane(p), load<f32>(p + 48));
+}
+
 export function b3StoreJointGroups(
 	groups: StaticArray<b3JointGroup>,
 	angularGroups: StaticArray<b3JointAngularGroup>,
@@ -1003,6 +1059,10 @@ export function b3StoreJointGroups(
 				joint.upperImpulse = load<f32>(lane + JA_UPPERIMPULSE);
 				joint.perpAxisX = loadLane(lane + RV_AXISX);
 				joint.perpAxisY = loadLane(lane + RV_AXISY);
+				// For b3GetRevoluteJointTorque
+				joint.rotationAxisZ = loadLane(lane + RV_AXIS);
+				joint.frameA.q = loadLaneQuat(lane + JA_FRAMEAQ);
+				joint.frameB.q = loadLaneQuat(lane + JA_FRAMEBQ);
 				continue;
 			}
 
@@ -1013,6 +1073,8 @@ export function b3StoreJointGroups(
 				joint.springImpulse = loadLane(lane + SP_SPRINGSUM);
 				joint.motorImpulse = loadLane(lane + SP_MOTORSUM);
 				joint.swingImpulse = load<f32>(lane + SP_SWINGSUM);
+				joint.swingAxis = loadLane(lane + SP_SWINGAXIS);
+				joint.twistJacobian = loadLane(lane + SP_TWISTJACOBIAN);
 				joint.lowerTwistImpulse = load<f32>(lane + JA_LOWERIMPULSE);
 				joint.upperTwistImpulse = load<f32>(lane + JA_UPPERIMPULSE);
 			}

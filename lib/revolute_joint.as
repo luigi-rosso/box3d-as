@@ -38,7 +38,7 @@ import { b3JointId, b3_revoluteJoint } from "./types";
 import { b3GetBodyTransform, b3_dynamicFlag, b3BodyState, b3StateAddress, b3StoreStateVelocities } from "./body";
 import { b3GetWorld, b3World, b3_awakeSet } from "./physics_world";
 import { b3MakeSoft, b3StepContext } from "./solver";
-import { b3GetJointSimCheckType, b3JointSim, b3RevoluteJointSim, b3SolvePointConstraint } from "./joint";
+import { b3GetJointSimCheckType, b3JointSim, b3RevoluteJoint, b3RevoluteJointSim, b3SolvePointConstraint } from "./joint";
 
 // Point-to-point linear constraint
 // C = pB - pA
@@ -237,6 +237,15 @@ export function b3GetRevoluteJointTorque(world: b3World, base: b3JointSim): b3Ve
 	return torque;
 }
 
+export function b3ClearRevoluteImpulses(joint: ref b3RevoluteJoint): void {
+	joint.linearImpulse = b3Vec3_zero;
+	joint.perpImpulse = b3Vec2(0.0, 0.0);
+	joint.motorImpulse = 0.0;
+	joint.springImpulse = 0.0;
+	joint.lowerImpulse = 0.0;
+	joint.upperImpulse = 0.0;
+}
+
 @noinline
 export function b3PrepareRevoluteJoint(base: b3JointSim, context: b3StepContext): void {
 	if (B3_ASSERT_ENABLED) B3_ASSERT(base.type == b3_revoluteJoint);
@@ -300,12 +309,7 @@ export function b3PrepareRevoluteJoint(base: b3JointSim, context: b3StepContext)
 	joint.springSoftness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
 
 	if (context.enableWarmStarting == false) {
-		joint.linearImpulse = b3Vec3_zero;
-		joint.perpImpulse = b3Vec2(0.0, 0.0);
-		joint.motorImpulse = 0.0;
-		joint.springImpulse = 0.0;
-		joint.lowerImpulse = 0.0;
-		joint.upperImpulse = 0.0;
+		b3ClearRevoluteImpulses(joint);
 	}
 }
 

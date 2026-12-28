@@ -255,6 +255,15 @@ export function b3GetSphericalJointTorque(world: b3World, base: b3JointSim): b3V
 	return torque;
 }
 
+export function b3ClearSphericalImpulses(joint: ref b3SphericalJoint): void {
+	joint.linearImpulse = b3Vec3_zero;
+	joint.motorImpulse = b3Vec3_zero;
+	joint.springImpulse = b3Vec3_zero;
+	joint.swingImpulse = 0.0;
+	joint.lowerTwistImpulse = 0.0;
+	joint.upperTwistImpulse = 0.0;
+}
+
 // Point-to-point constraint
 // C = p2 - p1
 // Cdot = v2 - v1
@@ -345,12 +354,7 @@ export function b3PrepareSphericalJoint(base: b3JointSim, context: b3StepContext
 	joint.springSoftness = b3MakeSoft(joint.hertz, joint.dampingRatio, context.h);
 
 	if (context.enableWarmStarting == false) {
-		joint.linearImpulse = b3Vec3_zero;
-		joint.motorImpulse = b3Vec3_zero;
-		joint.springImpulse = b3Vec3_zero;
-		joint.swingImpulse = 0.0;
-		joint.lowerTwistImpulse = 0.0;
-		joint.upperTwistImpulse = 0.0;
+		b3ClearSphericalImpulses(joint);
 	}
 }
 
