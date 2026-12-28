@@ -27,7 +27,7 @@ Script thread cycles per step, ours over native. The two right columns are media
 
 Measured 2026-12-27 with other work running, so read differences under 5% as noise. The middle column is 96a0342.
 Rain and chains were timed again after the joint prepare below.
-An earlier table had mesh_drop at 0.85 for that commit, which did not repeat. Steps timed: large_pyramid and joint_grid
+mesh_drop depends on the steps timed: 0.85 over the first 60 and about 1.0 over 100, once the pile has formed. Steps timed: large_pyramid and joint_grid
 60, many_bodies 40, village 80, plank_pile and mesh_drop 100, rain 150, the rest 300.
 
 "Before" is bd5f57f for joint_grid, rain, plank_pile, large_pyramid and card_house, and f913235, which already had
@@ -66,6 +66,12 @@ the first three changes below, for the rest.
 - Mesh tree walks, the triangle prefilter and hull support searches work on whole vectors.
 - The distance search copies only the simplex vertices in use and moves a vertex only when it changes place.
 - Single threaded steps use the kept compound children too, which threaded steps already did.
+- A tree rebuild sorts 16 byte leaves, a center and a node index, where C has an array each. The partition finds which
+  leaves are below the pivot first, as bits, and then makes C's swaps in C's order. Leaves are no longer copied out of
+  the old nodes, so `verify/as/tree.as` marks C's leaf copies as not stored.
+- Pairs in cycles after both tree changes: village 1.18 to 1.15, mesh_drop 1.11 to 1.07, joint_grid 1.12 to 1.02,
+  large_pyramid 0.93 to 0.85.
+- Rebuild and refit write a parent's box as two vectors. Compound children are visited without a callback on every path.
 
 Collide in instructions per step, ours over native:
 
@@ -85,6 +91,8 @@ Collide in instructions per step, ours over native:
 - Caching each contact point's Jacobian: push and relax got 8 to 10% faster, prepare, warm start and store got slower.
   1.014 of the step before it on large_pyramid.
 - Computing the contact warm start in relax: warm start halved, relax grew 22%. 1.053 on large_pyramid.
+- Testing a tree query's box against nodes as whole vectors: 1% more pairs instructions on village and 6% more on
+  overlap queries. Most tests fail on the first axis, where the scalar test stops.
 - Skipping round shapes known to be apart from a hull: not built. C runs the full distance search every step, and
   rounding on a nearly flat simplex can report an overlap, so a margin cannot be proved to agree with it.
 
@@ -96,4 +104,5 @@ Collide in instructions per step, ours over native:
   are fully recycled, mesh_drop none of 32%. Prepare is under 3% of the step there in the timed windows.
 - Joint and contact prepare takes 1.2 times native's instructions on rain and 1.4 times on chains, down from 2.0.
 - Collide in village: hulls against round shapes run a full distance search each step, about 1,500 instructions.
-- Pairs takes 1.2 to 1.5 times native's instructions.
+- Pairs takes 1.1 to 1.3 times native's instructions on village, mesh_drop and joint_grid, down from 1.3 to 1.45. On
+  village about a quarter of it is querying the compounds' trees.
