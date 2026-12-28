@@ -281,21 +281,19 @@ function b3SolveSimplex2(simplex: ref b3Simplex): bool {
 function b3SolveSimplex3(simplex: ref b3Simplex): bool {
 	if (B3_ASSERT_ENABLED) B3_ASSERT(simplex.count == 3);
 
-	// Get simplex (be aware of aliasing here!)
-	let v1 = simplex.vertices[0];
-	let v2 = simplex.vertices[1];
-	let v3 = simplex.vertices[2];
+	let w1 = simplex.vertices[0].w;
+	let w2 = simplex.vertices[1].w;
+	let w3 = simplex.vertices[2].w;
 
 	// Vertex regions
-	let wAB = b3BarycentricCoordsEdge(v1.w, v2.w);
-	let wBC = b3BarycentricCoordsEdge(v2.w, v3.w);
-	let wCA = b3BarycentricCoordsEdge(v3.w, v1.w);
+	let wAB = b3BarycentricCoordsEdge(w1, w2);
+	let wBC = b3BarycentricCoordsEdge(w2, w3);
+	let wCA = b3BarycentricCoordsEdge(w3, w1);
 
 	// VR( A )
 	if (wAB[1] <= 0.0 && wCA[0] <= 0.0) {
 		// Reduce simplex
 		simplex.count = 1;
-		simplex.vertices[0] = v1;
 		simplex.vertices[0].a = 1.0;
 
 		return true;
@@ -305,7 +303,7 @@ function b3SolveSimplex3(simplex: ref b3Simplex): bool {
 	if (wBC[1] <= 0.0 && wAB[0] <= 0.0) {
 		// Reduce simplex
 		simplex.count = 1;
-		simplex.vertices[0] = v2;
+		simplex.vertices[0] = simplex.vertices[1];
 		simplex.vertices[0].a = 1.0;
 
 		return true;
@@ -315,21 +313,19 @@ function b3SolveSimplex3(simplex: ref b3Simplex): bool {
 	if (wCA[1] <= 0.0 && wBC[0] <= 0.0) {
 		// Reduce simplex
 		simplex.count = 1;
-		simplex.vertices[0] = v3;
+		simplex.vertices[0] = simplex.vertices[2];
 		simplex.vertices[0].a = 1.0;
 
 		return true;
 	}
 
 	// Edge regions
-	let wABC = b3BarycentricCoordsTri(v1.w, v2.w, v3.w);
+	let wABC = b3BarycentricCoordsTri(w1, w2, w3);
 
 	// VR( AB )
 	if (wABC[2] <= 0.0 && wAB[0] > 0.0 && wAB[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = v1;
-		simplex.vertices[1] = v2;
 
 		// Normalize
 		let divisor = wAB[2];
@@ -347,8 +343,8 @@ function b3SolveSimplex3(simplex: ref b3Simplex): bool {
 	if (wABC[0] <= 0.0 && wBC[0] > 0.0 && wBC[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = v2;
-		simplex.vertices[1] = v3;
+		simplex.vertices[0] = simplex.vertices[1];
+		simplex.vertices[1] = simplex.vertices[2];
 
 		// Normalize
 		let divisor = wBC[2];
@@ -366,8 +362,8 @@ function b3SolveSimplex3(simplex: ref b3Simplex): bool {
 	if (wABC[1] <= 0.0 && wCA[0] > 0.0 && wCA[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = v3;
-		simplex.vertices[1] = v1;
+		simplex.vertices[1] = simplex.vertices[0];
+		simplex.vertices[0] = simplex.vertices[2];
 
 		// Normalize
 		let divisor = wCA[2];
@@ -396,27 +392,24 @@ function b3SolveSimplex3(simplex: ref b3Simplex): bool {
 }
 
 function b3SolveSimplex4(simplex: ref b3Simplex): bool {
-	// Get simplex (be aware of aliasing here!)
 	if (B3_ASSERT_ENABLED) B3_ASSERT(simplex.count == 4);
-	let vertexA = simplex.vertices[0];
-	let vertexB = simplex.vertices[1];
-	let vertexC = simplex.vertices[2];
-	let vertexD = simplex.vertices[3];
+	let wA = simplex.vertices[0].w;
+	let wB = simplex.vertices[1].w;
+	let wC = simplex.vertices[2].w;
+	let wD = simplex.vertices[3].w;
 
 	// Vertex region
-	let wAB = b3BarycentricCoordsEdge(vertexA.w, vertexB.w);
-	let wAC = b3BarycentricCoordsEdge(vertexA.w, vertexC.w);
-	let wAD = b3BarycentricCoordsEdge(vertexA.w, vertexD.w);
-	let wBC = b3BarycentricCoordsEdge(vertexB.w, vertexC.w);
-	let wCD = b3BarycentricCoordsEdge(vertexC.w, vertexD.w);
-	let wDB = b3BarycentricCoordsEdge(vertexD.w, vertexB.w);
+	let wAB = b3BarycentricCoordsEdge(wA, wB);
+	let wAC = b3BarycentricCoordsEdge(wA, wC);
+	let wAD = b3BarycentricCoordsEdge(wA, wD);
+	let wBC = b3BarycentricCoordsEdge(wB, wC);
+	let wCD = b3BarycentricCoordsEdge(wC, wD);
+	let wDB = b3BarycentricCoordsEdge(wD, wB);
 
 	// VR( A )
 	if (wAB[1] <= 0.0 && wAC[1] <= 0.0 && wAD[1] <= 0.0) {
 		// Reduce simplex
 		simplex.count = 1;
-		simplex.vertices[0] = vertexA;
-
 		simplex.vertices[0].a = 1.0;
 
 		return true;
@@ -426,8 +419,7 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wAB[0] <= 0.0 && wDB[0] <= 0.0 && wBC[1] <= 0.0) {
 		// Reduce simplex
 		simplex.count = 1;
-		simplex.vertices[0] = vertexB;
-
+		simplex.vertices[0] = simplex.vertices[1];
 		simplex.vertices[0].a = 1.0;
 
 		return true;
@@ -437,8 +429,7 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wAC[0] <= 0.0 && wBC[0] <= 0.0 && wCD[1] <= 0.0) {
 		// Reduce simplex
 		simplex.count = 1;
-		simplex.vertices[0] = vertexC;
-
+		simplex.vertices[0] = simplex.vertices[2];
 		simplex.vertices[0].a = 1.0;
 
 		return true;
@@ -448,25 +439,22 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wAD[0] <= 0.0 && wCD[0] <= 0.0 && wDB[1] <= 0.0) {
 		// Reduce simplex
 		simplex.count = 1;
-		simplex.vertices[0] = vertexD;
-
+		simplex.vertices[0] = simplex.vertices[3];
 		simplex.vertices[0].a = 1.0;
 
 		return true;
 	}
 
 	// Edge region
-	let wACB = b3BarycentricCoordsTri(vertexA.w, vertexC.w, vertexB.w);
-	let wABD = b3BarycentricCoordsTri(vertexA.w, vertexB.w, vertexD.w);
-	let wADC = b3BarycentricCoordsTri(vertexA.w, vertexD.w, vertexC.w);
-	let wBCD = b3BarycentricCoordsTri(vertexB.w, vertexC.w, vertexD.w);
+	let wACB = b3BarycentricCoordsTri(wA, wC, wB);
+	let wABD = b3BarycentricCoordsTri(wA, wB, wD);
+	let wADC = b3BarycentricCoordsTri(wA, wD, wC);
+	let wBCD = b3BarycentricCoordsTri(wB, wC, wD);
 
 	// VR( AB )
 	if (wABD[2] <= 0.0 && wACB[1] <= 0.0 && wAB[0] > 0.0 && wAB[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = vertexA;
-		simplex.vertices[1] = vertexB;
 
 		// Normalize
 		let divisor = wAB[2];
@@ -484,8 +472,7 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wACB[2] <= 0.0 && wADC[1] <= 0.0 && wAC[0] > 0.0 && wAC[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = vertexA;
-		simplex.vertices[1] = vertexC;
+		simplex.vertices[1] = simplex.vertices[2];
 
 		// Normalize
 		let divisor = wAC[2];
@@ -503,8 +490,7 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wADC[2] <= 0.0 && wABD[1] <= 0.0 && wAD[0] > 0.0 && wAD[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = vertexA;
-		simplex.vertices[1] = vertexD;
+		simplex.vertices[1] = simplex.vertices[3];
 
 		// Normalize
 		let divisor = wAD[2];
@@ -522,8 +508,8 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wACB[0] <= 0.0 && wBCD[2] <= 0.0 && wBC[0] > 0.0 && wBC[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = vertexB;
-		simplex.vertices[1] = vertexC;
+		simplex.vertices[0] = simplex.vertices[1];
+		simplex.vertices[1] = simplex.vertices[2];
 
 		// Normalize
 		let divisor = wBC[2];
@@ -541,8 +527,8 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wADC[0] <= 0.0 && wBCD[0] <= 0.0 && wCD[0] > 0.0 && wCD[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = vertexC;
-		simplex.vertices[1] = vertexD;
+		simplex.vertices[0] = simplex.vertices[2];
+		simplex.vertices[1] = simplex.vertices[3];
 
 		// Normalize
 		let divisor = wCD[2];
@@ -560,8 +546,7 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wABD[0] <= 0.0 && wBCD[1] <= 0.0 && wDB[0] > 0.0 && wDB[1] > 0.0) {
 		// Reduce simplex
 		simplex.count = 2;
-		simplex.vertices[0] = vertexD;
-		simplex.vertices[1] = vertexB;
+		simplex.vertices[0] = simplex.vertices[3];
 
 		// Normalize
 		let divisor = wDB[2];
@@ -576,14 +561,14 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	}
 
 	// Face regions
-	let wABCD = b3BarycentricCoordsTet(vertexA.w, vertexB.w, vertexC.w, vertexD.w);
+	let wABCD = b3BarycentricCoordsTet(wA, wB, wC, wD);
 
 	// VR( ACB )
 	if (wABCD[3] < 0.0 && wACB[0] > 0.0 && wACB[1] > 0.0 && wACB[2] > 0.0) {
 		// Reduce simplex
 		simplex.count = 3;
-		simplex.vertices[0] = vertexA;
-		simplex.vertices[1] = vertexC;
+		let vertexB = simplex.vertices[1];
+		simplex.vertices[1] = simplex.vertices[2];
 		simplex.vertices[2] = vertexB;
 
 		// Normalize
@@ -603,9 +588,7 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wABCD[2] < 0.0 && wABD[0] > 0.0 && wABD[1] > 0.0 && wABD[2] > 0.0) {
 		// Reduce simplex
 		simplex.count = 3;
-		simplex.vertices[0] = vertexA;
-		simplex.vertices[1] = vertexB;
-		simplex.vertices[2] = vertexD;
+		simplex.vertices[2] = simplex.vertices[3];
 
 		// Normalize
 		let divisor = wABD[3];
@@ -624,9 +607,7 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wABCD[1] < 0.0 && wADC[0] > 0.0 && wADC[1] > 0.0 && wADC[2] > 0.0) {
 		// Reduce simplex
 		simplex.count = 3;
-		simplex.vertices[0] = vertexA;
-		simplex.vertices[1] = vertexD;
-		simplex.vertices[2] = vertexC;
+		simplex.vertices[1] = simplex.vertices[3];
 
 		// Normalize
 		let divisor = wADC[3];
@@ -645,9 +626,9 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 	if (wABCD[0] < 0.0 && wBCD[0] > 0.0 && wBCD[1] > 0.0 && wBCD[2] > 0.0) {
 		// Reduce simplex
 		simplex.count = 3;
-		simplex.vertices[0] = vertexB;
-		simplex.vertices[1] = vertexC;
-		simplex.vertices[2] = vertexD;
+		simplex.vertices[0] = simplex.vertices[1];
+		simplex.vertices[1] = simplex.vertices[2];
+		simplex.vertices[2] = simplex.vertices[3];
 
 		// Normalize
 		let divisor = wBCD[3];
@@ -688,17 +669,17 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 			break;
 
 		case 2: {
-			let v0 = simplex.vertices[0];
-			let v1 = simplex.vertices[1];
+			ref v0 = simplex.vertices[0];
+			ref v1 = simplex.vertices[1];
 			vertexA = b3Blend2(v0.a, v0.wA, v1.a, v1.wA);
 			vertexB = b3Blend2(v0.a, v0.wB, v1.a, v1.wB);
 			break;
 		}
 
 		case 3: {
-			let v0 = simplex.vertices[0];
-			let v1 = simplex.vertices[1];
-			let v2 = simplex.vertices[2];
+			ref v0 = simplex.vertices[0];
+			ref v1 = simplex.vertices[1];
+			ref v2 = simplex.vertices[2];
 			vertexA = b3Blend3(v0.a, v0.wA, v1.a, v1.wA, v2.a, v2.wA);
 			vertexB = b3Blend3(v0.a, v0.wB, v1.a, v1.wB, v2.a, v2.wB);
 			break;
@@ -706,10 +687,10 @@ function b3SolveSimplex4(simplex: ref b3Simplex): bool {
 
 		case 4: {
 			// Force identical points and *zero* distance
-			let v0 = simplex.vertices[0];
-			let v1 = simplex.vertices[1];
-			let v2 = simplex.vertices[2];
-			let v3 = simplex.vertices[3];
+			ref v0 = simplex.vertices[0];
+			ref v1 = simplex.vertices[1];
+			ref v2 = simplex.vertices[2];
+			ref v3 = simplex.vertices[3];
 			let sum = b3Add(b3Blend2(v0.a, v0.wA, v1.a, v1.wA), b3Blend2(v2.a, v2.wA, v3.a, v3.wA));
 			vertexA = sum;
 			vertexB = sum;
@@ -735,7 +716,20 @@ function b3CopyGJKSimplex(dst: i32, src: i32): void {
 	let size = sizeof<b3Simplex>();
 	let count = s_gjkSimplexes[src].count;
 	s_gjkSimplexes[dst].count = count;
-	memory.copy(base + <usize>dst * size, base + <usize>src * size, <usize>count * sizeof<b3SimplexVertex>());
+	let to = base + <usize>dst * size;
+	let from = base + <usize>src * size;
+	if (ASC_FEATURE_SIMD) {
+		// A vertex is twelve words
+		for (let i = 0; i < count; ++i) {
+			v128.store(to, v128.load(from));
+			v128.store(to, v128.load(from, 16), 16);
+			v128.store(to, v128.load(from, 32), 32);
+			to += sizeof<b3SimplexVertex>();
+			from += sizeof<b3SimplexVertex>();
+		}
+	} else {
+		memory.copy(to, from, <usize>count * sizeof<b3SimplexVertex>());
+	}
 }
 
 // Checked accesses for b3ShapeDistance, which is otherwise unchecked: the cached indices and the
@@ -910,25 +904,25 @@ export function b3ShapeDistance(
 				break;
 
 			case 2: {
-				let v0 = simplex.vertices[0];
-				let v1 = simplex.vertices[1];
+				ref v0 = simplex.vertices[0];
+				ref v1 = simplex.vertices[1];
 				closestPoint = b3Blend2(v0.a, v0.w, v1.a, v1.w);
 				break;
 			}
 
 			case 3: {
-				let v0 = simplex.vertices[0];
-				let v1 = simplex.vertices[1];
-				let v2 = simplex.vertices[2];
+				ref v0 = simplex.vertices[0];
+				ref v1 = simplex.vertices[1];
+				ref v2 = simplex.vertices[2];
 				closestPoint = b3Blend3(v0.a, v0.w, v1.a, v1.w, v2.a, v2.w);
 				break;
 			}
 
 			case 4: {
-				let v0 = simplex.vertices[0];
-				let v1 = simplex.vertices[1];
-				let v2 = simplex.vertices[2];
-				let v3 = simplex.vertices[3];
+				ref v0 = simplex.vertices[0];
+				ref v1 = simplex.vertices[1];
+				ref v2 = simplex.vertices[2];
+				ref v3 = simplex.vertices[3];
 				closestPoint = b3Add(b3Blend2(v0.a, v0.w, v1.a, v1.w), b3Blend2(v2.a, v2.w, v3.a, v3.w));
 				break;
 			}
@@ -1009,8 +1003,7 @@ export function b3ShapeDistance(
 		let searchDirection1 = searchDirection;
 		let indexA = b3GetProxySupport(proxyA, b3Neg(searchDirection1));
 		let supportA = proxyA.points[indexA];
-		let searchDirection2 = b3MulMV(mt, searchDirection);
-		let indexB = b3GetProxySupport(proxyB, searchDirection2);
+		let indexB = proxyB.count == 1 ? 0 : b3GetProxySupport(proxyB, b3MulMV(mt, searchDirection));
 		let supportB = b3Add(b3MulMV(m, proxyB.points[indexB]), xf.p);
 
 		// Save current simplex and add new vertex - this can fail if we detect cycling

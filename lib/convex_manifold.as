@@ -201,8 +201,28 @@ function b3MakeConvexScratch(): StaticArray<b3ConvexScratch> {
 function b3CopyHullPoints(dst: StaticArray<b3Vec3>, hull: b3HullData): void {
 	let points = b3GetHullPoints(hull);
 	let count = hull.vertexCount;
+	if (ASC_FEATURE_SIMD) {
+		if (count >= 4) {
+			b3CopyHullPointsWide(dst, points, count);
+			return;
+		}
+	}
 	for (let i = 0; i < count; ++i) {
 		dst[i] = points[i];
+	}
+}
+
+@unchecked
+function b3CopyHullPointsWide(dst: StaticArray<b3Vec3>, points: StaticArray<b3Vec3>, count: i32): void {
+	if (B3_ASSERT_ENABLED) B3_ASSERT(count <= dst.length && count <= points.length);
+	if (ASC_FEATURE_SIMD) {
+		let to = changetype<usize>(dst);
+		let from = changetype<usize>(points);
+		let last = <usize>count * sizeof<b3Vec3>() - 16;
+		for (let at: usize = 0; at < last; at += 16) {
+			v128.store(to + at, v128.load(from + at));
+		}
+		v128.store(to + last, v128.load(from + last));
 	}
 }
 
