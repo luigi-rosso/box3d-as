@@ -52,12 +52,35 @@ the first three changes below, for the rest.
   compound children and what a full row has no room for.
 - Plain ball joints are prepared four at a time from their bodies. Nothing outside the solver reads what the scalar
   prepare leaves in them.
+- Hulls keep their side planes, edge directions and edge rows in groups of four (`lib/hull_sides.as`, filled wherever a
+  hull is built). A face is clipped only by the sides some corner is beyond. 84% of side clips in village and 66% in
+  mesh_drop cut nothing.
+- Hull and triangle edge pairs are tested and measured four hull edges at a time, and the winner is worked out again by
+  the scalar code. Ties take the pair C meets first.
+- Mesh tree walks, the triangle prefilter and hull support searches work on whole vectors.
+- The distance search copies only the simplex vertices in use and moves a vertex only when it changes place.
+- Single threaded steps use the kept compound children too, which threaded steps already did.
+
+Collide in instructions per step, ours over native:
+
+| scene | before | now |
+|---|---|---|
+| mesh_drop | 1.31 | 1.05 |
+| village | 1.52 | 1.23 |
+| heightfield | 1.35 | 1.23 |
+| capsule_mesh | 1.18 | 1.11 |
+| card_house | 1.19 | 1.05 |
+| rain | 1.25 | 1.20 |
+| chains | 1.22 | 1.17 |
+| large_pyramid, many_bodies | 0.54 | 0.54 |
 
 ## Tried and dropped
 
 - Caching each contact point's Jacobian: push and relax got 8 to 10% faster, prepare, warm start and store got slower.
   1.014 of the step before it on large_pyramid.
 - Computing the contact warm start in relax: warm start halved, relax grew 22%. 1.053 on large_pyramid.
+- Skipping round shapes known to be apart from a hull: not built. C runs the full distance search every step, and
+  rounding on a nearly flat simplex can report an overlap, so a margin cannot be proved to agree with it.
 
 ## What is left
 
@@ -66,4 +89,5 @@ the first three changes below, for the rest.
 - Groups keep their place only while the colors before them keep their size. Village keeps 9% of its groups where 37%
   are fully recycled, mesh_drop none of 32%. Prepare is under 3% of the step there in the timed windows.
 - Joints with limits, springs or motors, and hinges, still run the scalar prepare first: 2.3 times native on rain.
-- Collide on meshes and compounds is 1.06 to 1.14 times native.
+- Collide in village: hulls against round shapes run a full distance search each step, about 1,500 instructions.
+- Pairs takes 1.2 to 1.5 times native's instructions.
