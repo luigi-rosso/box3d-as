@@ -1482,3 +1482,5 @@ export function b3DefaultExplosionDef(): b3ExplosionDef {
 	def.maskBits = B3_DEFAULT_MASK_BITS;
 	return def;
 }
+
+export const b3_emptyMaterials = new StaticArray<b3SurfaceMaterial>(0);

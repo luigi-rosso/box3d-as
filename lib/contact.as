@@ -27,7 +27,7 @@ import {
 	b3MulQuat,
 	b3Pos,
 } from "./math_functions";
-import { b3ChildShape, b3LocalManifold, b3LocalManifoldPoint, b3Manifold, b3ManifoldPoint, b3SATCache, b3SimplexCache } from "./collision";
+import { b3ChildShape, b3LocalManifold, b3LocalManifoldPoint, b3Manifold, b3ManifoldPoint, b3SATCache, b3SimplexCache, b3_emptyManifolds } from "./collision";
 import {
 	b3ContactData,
 	b3ContactEndTouchEvent,
@@ -200,8 +200,6 @@ export struct b3ConvexContact {
 	cache: b3ContactCache = b3ContactCache();
 }
 
-// Shared by every contact without manifolds, where C stores NULL. It has no elements to write.
-export const b3_emptyManifolds = new StaticArray<b3Manifold>(0);
 
 // Represents the persistent interaction between two shapes
 export class b3Contact {

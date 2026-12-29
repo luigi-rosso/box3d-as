@@ -15,6 +15,7 @@ import {
 	b3Mesh,
 	b3MeshData,
 	b3Sweep,
+	b3_emptyManifolds,
 } from "../../lib/collision";
 import { b3Filter, b3QueryFilter, b3SurfaceMaterial, b3_dynamicBody, b3_hullShape, b3_meshShape } from "../../lib/types";
 
@@ -57,7 +58,6 @@ import {
 	b3ConvexContact,
 	b3MeshContact,
 	b3TriangleCache,
-	b3_emptyManifolds,
 	b3_simMeshContact,
 } from "../../lib/contact";
 import {

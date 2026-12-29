@@ -122,6 +122,7 @@ import {
 	b3_capsuleShape,
 	b3_compoundShape,
 	b3_dynamicBody,
+	b3_emptyMaterials,
 	b3_heightShape,
 	b3_hullShape,
 	b3_meshShape,
@@ -224,8 +225,6 @@ export const b3_enableHitEvents: b3ShapeFlags = 0x08;
 export const b3_enablePreSolveEvents: b3ShapeFlags = 0x10;
 // 0x20 is free, it was the enlarged AABB flag before the broad-phase marked the tree
 export const b3_enableSpeculative: b3ShapeFlags = 0x40;
-
-const b3_emptyMaterials = new StaticArray<b3SurfaceMaterial>(0);
 
 export class b3Shape {
 	id: i32 = 0;

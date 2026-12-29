@@ -1680,3 +1680,6 @@ export struct b3Point2D {
 	separation: f32 = 0; // separation of the associated contact point
 	originalIndex: i32 = 0; // original index of the associated contact point
 }
+
+// Shared by every contact without manifolds, where C stores NULL. It has no elements to write.
+export const b3_emptyManifolds = new StaticArray<b3Manifold>(0);

@@ -28,6 +28,7 @@ import {
 	b3MeshTriangle,
 	b3Sphere,
 	b3TreeNode,
+	b3_emptyManifolds,
 } from "./collision";
 import { b3Plane } from "./math_functions";
 import { b3SurfaceMaterial } from "./types";
@@ -39,7 +40,6 @@ import {
 	b3ContactCache,
 	b3ContactSpec,
 	b3TriangleCache,
-	b3_emptyManifolds,
 	b3_simDisjoint,
 	b3_simMeshContact,
 	b3_simStartedTouching,

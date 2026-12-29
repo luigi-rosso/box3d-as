@@ -91,6 +91,7 @@ import {
 	b3ShapeProxy,
 	b3SimplexCache,
 	b3TreeStats,
+	b3_emptyManifolds,
 } from "./collision";
 import {
 	b3BodyEvents,
@@ -169,7 +170,6 @@ import {
 	b3_contactEnableContactEvents,
 	b3_contactRecycleFlag,
 	b3_contactTouchingFlag,
-	b3_emptyManifolds,
 	b3_relativeTransformValid,
 	b3_simDisjoint,
 	b3_simMeshContact,
