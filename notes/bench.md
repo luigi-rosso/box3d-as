@@ -24,7 +24,7 @@ and world were also run once with `rive_rt_v1.now` bound to `performance.now`, 0
 
 ## The AnimaScript bench
 
-`bench/as/` is a rive-cli project (`rive.yaml`, `main.as`, wasm scripting, `dangerouslyFast: true`).
+`bench/as/` is a rive-cli project (`rive.yaml`, `main.as`, wasm scripting).
 rive-cli resolves imports only inside the project directory (`../../lib` reaches `/lib/box3d.as` in its
 virtual tree, and it does not follow a symlinked `lib`), so `run.sh` and `profile.sh` rsync `lib/` into
 `bench/as/lib/` (ignored) before each run; `main.as` imports `./lib/box3d`. `main.as` ports the two

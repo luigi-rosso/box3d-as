@@ -1,7 +1,6 @@
 name: box3d_threads
 main: main
 scripting: wasm
-dangerouslyFast: true
 exclude:
   - micro
   - out

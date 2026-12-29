@@ -474,10 +474,10 @@ The same module runs within 10% on V8 and on WAMR AOT, though the two lose time 
   `bench/web/c/driver.c` over verify/scenes/scenes.c, exports `create`, `step`, `stateHash`, `profileField`,
   `queryMs` and `queryHash`. Link: `-sMODULARIZE -sEXPORT_ES6 -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=64MB
   -sSTACK_SIZE=4MB`.
-- **The port**, `bench/web/as/web.as`, the same exports over verify/scenes/scenes.as: `rasc -O2 --dangerously-fast
-  --no-throw-messages --runtime frame` (and `--enable-simd`), rive master's rasc. That is a release bake as
-  rive-cli makes one for a `dangerouslyFast` project: optimized, no fuel, throws stripped, the frame collector run
-  between steps by the host. `-O2` is rasc's binaryen post pass, `wasm-opt -O3 -fimfs=100 -ifwl` with the module's
+- **The port**, `bench/web/as/web.as`, the same exports over verify/scenes/scenes.as: `rasc -O2 --no-throw-messages
+  --release --runtime frame` (and `--enable-simd`), rive master's rasc. That is a release bake as rive-cli makes
+  one: optimized, no fuel, throws stripped, the frame collector run
+  between steps by the host. `-O2` is rasc's binaryen post pass, `wasm-opt -O3 -fimfs=100 -ifwl --low-memory-unused` with the module's
   features, the same options as rive-cli's in-process `postOptimizeInProcess` (O3, flexible inline size 100,
   inlining of functions with loops). The wasm-opt is binaryen version_133 built from rive-cli's own dependency
   (`packages/rive-cli/dependencies/WebAssembly_binaryen_version_133`, cmake Release, `ninja wasm-opt`).

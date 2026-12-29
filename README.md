@@ -136,7 +136,7 @@ exactness, with no tolerance.
 | `verify/threads.sh --large` | the per step state hash under rive-cli on parallel calls at 1, 2, 4 and 8 parts and the default, and on lanes at 1, 2, 4 and 8 on workers and on jobs | 195 runs |
 | `verify/parts.sh` | parallel calls on edited copies: part 0 runs no block, so the other parts must be able to run them all; part 0 reads the stop flag at every poll of a stage wait; a trap in the workers and in part 0, which must end the call. It does not hold speed | 2 scenes, 12 runs, and 2 trap runs |
 | `bench/web/verify.sh` | the state hash of every step on V8, for the port and for C Box3D on wasm | 13 scenes, 6 builds |
-| `examples/check.sh` | the examples run and show what they say, interpreted and on AOT | 8 cases |
+| `examples/check.sh` | the examples run and show what they say, interpreted and on AOT, and the lib keeps rasc's typing rules | 8 cases |
 
 The 13 scenes are pyramid, large pyramid, card house, ragdolls and chains, capsules on a mesh, height field,
 bullets, mover, many bodies, plank pile, mesh drop, village (compounds) and queries. Both module and trajectory
@@ -208,6 +208,13 @@ rive master at 4a861ff147 (CLI, rasc and its wamrc), `bench/web/aot.mjs`, 3 roun
   1.04x native and pyramid at 1.12x (`notes/perf_5.md`). Under cache contention our collide slowed twice as much as
   C's, from misses the core could not overlap, so it now loads the next contact ahead of the current one.
 
+- rive master at b92e05fc5d (2026-12-04) runs the step as 57e98c9a11 did. The same session there, 3 rounds, load 9
+  to 18: 1.11 to 1.19x native on the four big scenes, plank_pile 0.98, pyramid 1.13, queries 1.18, and on V8 0.95
+  to 1.10x C. The two toolchains interleaved on the hardware bounds tier, 4 rounds: each scene's median step within
+  5% either way. Counted in instructions retired per step on V8, where load does not reach: within 0.4% on five
+  scenes, with rasc's typing rules or without. wamrc gives the same bytes for the same module at both commits, and
+  rasc compiles the lib's own functions all but the same; what changed is the frame collector and casts.
+
 Reproduce: `ROUNDS=3 RIVE_WAMRC=<wamrc> node bench/web/aot.mjs`, then `node bench/web/bench.mjs --table=<log>`, or
 `bench/as/run.sh` for the AOT tier alone against bench/native (`notes/bench.md`).
 
@@ -238,7 +245,9 @@ in Chrome at 1.03 to 1.14x C's pthreads build on large_pyramid and many_bodies (
 left the port 4.4 to 4.6x behind. mesh_drop and village stay 1.2 to 1.3x behind in both places, in the port's own
 parallel step. Every run matched native on every step it checked, in Chrome, Firefox and WebKit too, and without cross
 origin isolation the same bake runs serially and stays bit exact. These columns predate the solver's change of scheme
-(`notes/threading.md`, 2026-11-15).
+(`notes/threading.md`, 2026-11-15). At rive master b92e05fc5d (2026-12-04) parallel calls time as they did at
+57e98c9a11, the two toolchains interleaved over 3 rounds at load 9 to 18: at 4 and 8 parts natively, and at 1, 4 and
+8 in Chrome 158, each cell's fastest round within 8% either way and most within 4%.
 
 Reproduce: `THREADS=1 bench/web/build.sh`, then `bench/web/parallel.mjs` (the commands and the web harness builds are
 in `notes/web.md`), and `bench/threads/run.sh` natively.
@@ -266,9 +275,9 @@ in `notes/web.md`), and `bench/threads/run.sh` natively.
 ## Branches
 
 `main` is the only branch: the port, the examples, the gates and every bench. It builds on rive master from 57e98c9a11
-on, and at that commit, with a wamrc built at 5d0e608da3, it passed every gate above but `bench/web/verify.sh`,
-which was not run. The older branches (`single-core`, `parallel`, `web-bench`, `threads`) are merged in and kept
-for history.
+on. At b92e05fc5d (2026-12-04), with a wamrc built from that checkout, it passed every gate above, and
+`bench/web/parallel.mjs` in parity mode matched native on every step in Chrome, Firefox and WebKit. The older
+branches (`single-core`, `parallel`, `web-bench`, `threads`) are merged in and kept for history.
 
 ## Layout and tooling
 
@@ -294,10 +303,15 @@ cmake -S $R/packages/rive-cli/dependencies/bytecodealliance_wasm-micro-runtime_W
 ```
 
 `build_rive.sh` is in `$R/packages/runtime/build`. A dependency's patches apply only when it is first downloaded, so
-delete `packages/*/dependencies/bytecodealliance_wasm-micro-runtime_*` when rive's WAMR patches change. The scripts
-default to `~/Projects/rive-master`; `RASC`, `AS_STD`, `RIVE` and `RIVE_WAMRC` override. Every build of the lib
-needs rasc and its std at 57e98c9a11 or later: the solver reads `Part.stopping()`, and the lib no longer marks its
-raw memory code `unsafe`, which rasc demanded before rive#15863.
+delete `packages/*/dependencies/bytecodealliance_wasm-micro-runtime_*` when rive's WAMR patches change, and rebuild
+wamrc from the new copy. The scripts default to `~/Projects/rive-master`; `RASC`, `AS_STD`, `RIVE` and `RIVE_WAMRC`
+override. Every build of the lib needs rasc and its std at 57e98c9a11 or later: the solver reads `Part.stopping()`,
+and the lib no longer marks its raw memory code `unsafe`, which rasc demanded before rive#15863. The gates need
+rive#15880 or later, whose rasc takes the `--root` they pass so a driver under `verify/` may import `lib/`.
+
+The lib compiles under rasc's integer typing rules (rive#15879) with no fallback. One value rasc cannot type by
+them, such as the value of an `||`, compiles the whole program as before the rules (W3022), an importing project's
+own code included, so `examples/check.sh` fails on that warning.
 
 The gates need upstream Box3D at `~/Projects/box3d` (`BOX3D`), built in `build/scalar` (`BOX3D_DISABLE_SIMD=ON`,
 `-ffp-contract=off`) and `build/release`. The native recordings in `verify/scenes/out` are not committed:

@@ -616,13 +616,13 @@ export class GpuDraw {
         groupByKey(this.flatKeys, this.flatStage, this.flatData, this.flats, FLAT_WORDS, flatKeyCount, this.flatStarts);
         groupByKey(this.roundKeys, this.roundStage, this.roundData, this.rounds, ROUND_WORDS, 4, this.roundStarts);
         if (this.flats > 0) {
-            this.flatBuffer.update(0, this.flatData.buffer, <u32>(this.flats * FLAT_WORDS * 4));
+            this.flatBuffer.update(0, this.flatData.buffer, 0, <u32>(this.flats * FLAT_WORDS * 4));
         }
         if (this.rounds > 0) {
-            this.roundBuffer.update(0, this.roundData.buffer, <u32>(this.rounds * ROUND_WORDS * 4));
+            this.roundBuffer.update(0, this.roundData.buffer, 0, <u32>(this.rounds * ROUND_WORDS * 4));
         }
         if (this.shadows > 0) {
-            this.shadowBuffer.update(0, this.shadowData.buffer, <u32>(this.shadows * SHADOW_WORDS * 4));
+            this.shadowBuffer.update(0, this.shadowData.buffer, 0, <u32>(this.shadows * SHADOW_WORDS * 4));
         }
 
         if (maps) {
@@ -673,7 +673,7 @@ export class GpuDraw {
     private drawCasters(canvas: GPUCanvas): void {
         let matrices = this.cascades.matrices.buffer;
         for (let c = 0; c < CASCADES; c++) {
-            this.casterBuffers[c].update(0, matrices, <u32>(CASTER_WORDS * 4), <u32>(c * CASTER_WORDS * 4));
+            this.casterBuffers[c].update(0, matrices, <u32>(c * CASTER_WORDS * 4), <u32>(CASTER_WORDS * 4));
         }
         let pass = canvas.beginRenderPass(this.shadowDesc, this.shadowPass);
         this.shadowPass = pass;
