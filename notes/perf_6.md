@@ -95,6 +95,11 @@ Collide in instructions per step, ours over native:
   instructions per step on heightfield, native, before and now: box test 16.5, 29.8, 13. Fetch 8.7, 17, 8. Query 6.3,
   9.7, 6.5. Colliding a triangle was already level.
 
+- A compound's tree is searched by its own loop, which tests a node with two vector compares, and the compound's inverse
+  transform is kept while candidates share it. A tree rebuild splits up to 64 leaves with their bits in a register,
+  places two leaves without a stack item, and copies nodes by address. Thousands of instructions per step on village,
+  native, before and now: cross pairs 922, 1396, 966. Rebuild 1947, 2371, 1857. Gather moved siblings 55, 107, 62.
+
 ## Tried and dropped
 
 - Caching each contact point's Jacobian: push and relax got 8 to 10% faster, prepare, warm start and store got slower.
@@ -118,5 +123,5 @@ Collide in instructions per step, ours over native:
 - Joint and contact prepare takes 1.2 times native's instructions on rain and 1.4 times on chains, down from 2.0.
 - Collide in village: a hull against a sphere takes 1,450 instructions to native's 1,150, and against a capsule 2,450
   to 2,130. Most of it is the distance search. The gap is about 1% of the step.
-- Pairs takes 1.1 to 1.3 times native's instructions on village, mesh_drop and joint_grid, down from 1.3 to 1.45. On
-  village about a quarter of it is querying the compounds' trees.
+- Pairs in instructions, ours over native, before and now: village 1.28 to 0.99, mesh_drop 1.13 to 0.93, joint_grid 1.30
+  to 1.00, large_pyramid 1.12 to 0.98, rain 1.21 to 1.08. In cycles now: 0.99, 0.94 and 0.87 on the first three.

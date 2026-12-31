@@ -8,13 +8,23 @@ import { B3_MAX_TASKS, B3_SHAPE_POWER } from "./constants";
 import { b3SpanBegin, b3SpanEnd, b3TraceRowAt, b3_traceTree } from "./trace";
 import {
 	b3AABB,
+	b3AABB_Center,
+	b3AABB_Extents,
 	b3AABB_Overlaps,
-	b3AABB_Transform,
+	b3AbsMatrix3,
+	b3Add,
 	b3InvertTransform,
+	b3MakeMatrixFromQuat,
+	b3Matrix3,
 	b3MaxInt,
 	b3MinInt,
+	b3MulMV,
 	b3Pos_zero,
+	b3Sub,
 	b3ToRelativeTransform,
+	b3Transform,
+	b3TransformPoint,
+	b3Vec3,
 } from "./math_functions";
 import { b3DynamicTree, b3DynamicTree_GetAABB, b3DynamicTree_GetUserData, b3TreeNode } from "./collision";
 import {
@@ -37,7 +47,6 @@ import {
 	b3DynamicTree_Validate,
 	b3DynamicTree_ValidateNoMoved,
 	b3GetLeftChild,
-	b3QueryNodesVisitor,
 	b3HasTreeMoved,
 	b3IsLeaf,
 	b3NeedsRebuild,
@@ -45,7 +54,6 @@ import {
 import { b3ContainsPair, b3ContainsShapePair, b3PairSet } from "./pair_set";
 import { B3_CHILD_MASK, B3_SHAPE_MASK, b3ShapePairKey } from "./table";
 import {
-	B3_DEFAULT_MASK_BITS,
 	b3BodyType,
 	b3Capacity,
 	b3ShapeId,
@@ -55,7 +63,7 @@ import {
 	b3_kinematicBody,
 	b3_staticBody,
 } from "./types";
-import { b3OverlapNodesAt, b3OverlapV } from "./simd";
+import { b3OverlapNodesAt, b3OverlapV, b3SetL } from "./simd";
 import { Q_LOOP } from "./qsort";
 import { b3Array_Resize } from "./container";
 import { b3GetBodyTransform, b3ShouldBodiesCollide } from "./body";
@@ -181,18 +189,19 @@ export function b3BroadPhase_MoveProxy(bp: b3BroadPhase, proxyKey: i32, aabb: b3
 }
 
 // Gather the sibling pairs with a moved node. This is done serially, it is cache friendly.
+@unchecked
 function b3GatherMovedSiblings(tree: b3DynamicTree, pairIndices: StaticArray<i32>): i32 {
-	let nodes = tree.nodes;
+	let nodes = changetype<usize>(tree.nodes);
 	let nodeEnd = tree.nodeEnd;
 
 	let count = 0;
 
 	// Skip the root.
 	for (let pair = 2; pair < nodeEnd; pair += 2) {
-		// Push when either sibling moved.
-		if (((nodes[pair].flagIndex | nodes[pair + 1].flagIndex) & B3_MOVED_NODE) != 0) {
-			pairIndices[count++] = pair;
-		}
+		// Keep it when either sibling moved.
+		let node = b3NodeAt(nodes, pair);
+		pairIndices[count] = pair;
+		count += ((load<u32>(node + TN_FLAGINDEX) | load<u32>(node + sizeof<b3TreeNode>() + TN_FLAGINDEX)) & B3_MOVED_NODE) != 0 ? 1 : 0;
 	}
 
 	return count;
@@ -226,9 +235,12 @@ class b3PairContext {
 	parallelKeyCount: i32 = 0;
 	overflow: bool = false;
 
-	// A parallel part's compound child query, b3PrepareParallelPairs
-	compoundContext: b3CompoundPairContext = new b3CompoundPairContext();
-	compoundStack: StaticArray<i32> = new StaticArray<i32>(B3_TREE_STACK_SIZE);
+	compoundStack: StaticArray<usize> = new StaticArray<usize>(B3_TREE_STACK_SIZE);
+
+	// The inverse transform of the last compound met, and what it does to a box's extents
+	frameShapeId: i32 = B3_NULL_INDEX;
+	frame: b3Transform = b3Transform();
+	frameExtents: b3Matrix3 = b3Matrix3();
 
 	constructor(world: b3World, pairKeys: Array<u64>) {
 		this.world = world;
@@ -309,27 +321,6 @@ function b3ShouldCreatePair(world: b3World, shapeIdA: i32, shapeIdB: i32): bool 
 	return true;
 }
 
-// The child query runs no user code, so one context serves every compound pair and the tree
-// callback captures nothing
-class b3CompoundPairContext {
-	pairContext: b3PairContext? = null;
-	pairSet: b3PairSet? = null;
-	compoundShapeId: i32 = 0;
-	otherShapeId: i32 = 0;
-
-	// C's b3CompoundChildCallback
-	visit(_proxyId: i32, userData: u64): bool {
-		let childIndex = <i32>userData;
-
-		let key = b3ShapePairKey(this.compoundShapeId, this.otherShapeId, childIndex);
-		if (b3ContainsPair(this.pairSet!, key) == false) {
-			b3AddPairKey(this.pairContext!, key);
-		}
-
-		return true;
-	}
-}
-
 @inline function b3AddPairKey(context: b3PairContext, key: u64): void {
 	if (!Parallel.inPart()) {
 		context.pairKeys.push(key);
@@ -354,28 +345,29 @@ function b3EmitCompoundPairs(context: b3PairContext, compoundShapeId: i32, other
 	B3_ASSERT(otherProxyKey != B3_NULL_INDEX);
 	let otherAABB = b3DynamicTree_GetAABB(world.broadPhase.trees[B3_PROXY_TYPE(otherProxyKey)], B3_PROXY_ID(otherProxyKey));
 
-	// Query bounds are float world space, so the demoted transform is the matching float frame
-	let compoundTransform = b3ToRelativeTransform(b3GetBodyTransform(world, compoundShape.bodyId), b3Pos_zero);
-	let localAABB = b3AABB_Transform(b3InvertTransform(compoundTransform), otherAABB);
-
-	// A parallel part's context already points at its pair context and the pair set
-	let compoundContext = context.compoundContext;
-	if (!Parallel.inPart()) {
-		compoundContext.pairContext = context;
-		compoundContext.pairSet = world.broadPhase.pairSet;
+	// Neighboring candidates mostly share a compound, and no body moves while pairs are gathered
+	if (context.frameShapeId != compoundShapeId) {
+		// Query bounds are float world space, so the demoted transform is the matching float frame
+		let frame = b3InvertTransform(b3ToRelativeTransform(b3GetBodyTransform(world, compoundShape.bodyId), b3Pos_zero));
+		context.frame = frame;
+		context.frameExtents = b3AbsMatrix3(b3MakeMatrixFromQuat(frame.q));
+		context.frameShapeId = compoundShapeId;
 	}
-	compoundContext.compoundShapeId = compoundShapeId;
-	compoundContext.otherShapeId = otherShapeId;
+
+	// b3AABB_Transform
+	let center = b3TransformPoint(context.frame, b3AABB_Center(otherAABB));
+	let extent = b3MulMV(context.frameExtents, b3AABB_Extents(otherAABB));
 
 	let startCount = Parallel.inPart() ? context.parallelKeyCount : context.pairKeys.length;
-	b3QueryNodesVisitor<b3CompoundPairContext>(
-		compoundShape.compound!.nodes,
-		localAABB,
-		B3_DEFAULT_MASK_BITS,
-		false,
-		compoundContext,
-		context.compoundStack,
-	);
+	let lower = b3Sub(center, extent);
+	let upper = b3Add(center, extent);
+	let nodes = changetype<usize>(compoundShape.compound!.nodes);
+	let shapesKey = b3ShapePairKey(compoundShapeId, otherShapeId, 0);
+	if (ASC_FEATURE_SIMD) {
+		b3QueryCompoundPairs<v128>(context, nodes, lower, upper, shapesKey);
+	} else {
+		b3QueryCompoundPairs<f32>(context, nodes, lower, upper, shapesKey);
+	}
 
 	if (Parallel.inPart()) {
 		if (context.parallelKeyCount > startCount && b3ShouldCreatePair(world, compoundShapeId, otherShapeId) == false) {
@@ -383,6 +375,57 @@ function b3EmitCompoundPairs(context: b3PairContext, compoundShapeId: i32, other
 		}
 	} else if (context.pairKeys.length > startCount && b3ShouldCreatePair(world, compoundShapeId, otherShapeId) == false) {
 		b3Array_Resize(context.pairKeys, startCount);
+	}
+}
+
+// Each vector starts or ends with a lane that always passes, next to the node's x, y and z
+@inline function b3BoxOverlapsNodeL<T>(boxLower: T, boxUpper: T, lower: b3Vec3, upper: b3Vec3, node: usize): bool {
+	if (isFloat<T>()) {
+		return lower.x <= load<f32>(node + 12) &&
+			lower.y <= load<f32>(node + 16) &&
+			lower.z <= load<f32>(node + 20) &&
+			load<f32>(node) <= upper.x &&
+			load<f32>(node + 4) <= upper.y &&
+			load<f32>(node + 8) <= upper.z;
+	} else {
+		return i32x4.all_true(v128.and(f32x4.le(boxLower, v128.load(node + 8)), f32x4.le(v128.load(node), boxUpper)));
+	}
+}
+
+// C's b3TreeView_Query with b3CompoundChildCallback, for a box in the compound's frame. Child 0's key is the shapes' own.
+@unchecked
+function b3QueryCompoundPairs<T>(context: b3PairContext, nodes: usize, lower: b3Vec3, upper: b3Vec3, shapesKey: u64): void {
+	let rootFlags = load<u32>(b3NodeAt(nodes, B3_ROOT_NODE) + TN_FLAGINDEX);
+	let pairSet = context.world.broadPhase.pairSet;
+	let stack = context.compoundStack;
+	let stackCount = 0;
+	let boxLower = b3SetL<T>(-Infinity, lower.x, lower.y, lower.z);
+	let boxUpper = b3SetL<T>(upper.x, upper.y, upper.z, Infinity);
+	let pair = (rootFlags & B3_LEAF_NODE) != 0 ? b3NodeAt(nodes, B3_ROOT_NODE) : b3ChildPairAt(nodes, rootFlags);
+
+	while (true) {
+		for (let node = pair; node <= pair + sizeof<b3TreeNode>(); node += sizeof<b3TreeNode>()) {
+			if (b3BoxOverlapsNodeL<T>(boxLower, boxUpper, lower, upper, node) == false) {
+				continue;
+			}
+
+			let flags = load<u32>(node + TN_FLAGINDEX);
+			if ((flags & B3_LEAF_NODE) != 0) {
+				let key = shapesKey | <u64>(load<i32>(node + TN_SHAPEINDEX) & B3_CHILD_MASK);
+				if (b3ContainsPair(pairSet, key) == false) {
+					b3AddPairKey(context, key);
+				}
+			} else if (stackCount < B3_TREE_STACK_SIZE) {
+				stack[stackCount++] = b3ChildPairAt(nodes, flags);
+			} else {
+				B3_ASSERT(stackCount < B3_TREE_STACK_SIZE);
+			}
+		}
+
+		if (stackCount == 0) {
+			return;
+		}
+		pair = stack[--stackCount];
 	}
 }
 
@@ -598,6 +641,7 @@ function b3AcquirePairContext(world: b3World, workerIndex: i32): b3PairContext {
 		let context = contexts[workerIndex];
 		context.batchCount = 0;
 		context.checkCompounds = false;
+		context.frameShapeId = B3_NULL_INDEX;
 		return context;
 	}
 
@@ -610,6 +654,7 @@ function b3AcquirePairContext(world: b3World, workerIndex: i32): b3PairContext {
 	context.pairKeys = world.taskContexts[workerIndex].pairKeys;
 	context.batchCount = 0;
 	context.checkCompounds = false;
+	context.frameShapeId = B3_NULL_INDEX;
 	return context;
 }
 
@@ -819,8 +864,6 @@ export function b3PrepareParallelPairs(world: b3World, keyCapacity: i32): void {
 		}
 		context.parallelKeyCount = 0;
 		context.overflow = false;
-		context.compoundContext.pairContext = context;
-		context.compoundContext.pairSet = world.broadPhase.pairSet;
 	}
 }
 
