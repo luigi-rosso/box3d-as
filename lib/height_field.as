@@ -59,7 +59,7 @@ import {
 	b3_inverseConcaveEdge2,
 	b3_inverseConcaveEdge3,
 } from "./collision";
-import { b3AddV, b3GetXV, b3GetZV, b3IntersectRayTriangle, b3LoadV, b3MaxV, b3MinV, b3MulV, b3SplatV, b3SubV, b3TestBoundsTriangleOverlap, b3_halfV } from "./simd";
+import { b3AddL, b3AddV, b3ColumnsL, b3GetXV, b3GetZV, b3IntersectRayTriangle, b3LoadV, b3MaxV, b3MinV, b3MulL, b3MulV, b3SetL, b3SplatL, b3SplatV, b3SubL, b3SubV, b3TestBoundsTriangleOverlap, b3_halfV } from "./simd";
 import { b3RayCastAABB } from "./aabb";
 import { b3SetProxy, b3ShapeCast, b3ShapeDistance } from "./distance";
 import { b3SetLocalProxy } from "./shape";
@@ -543,64 +543,148 @@ function b3GetHeightFieldCellCorners(hf: b3HeightFieldData, row: i32, column: i3
 }
 
 export function b3GetHeightFieldTriangle(heightField: b3HeightFieldData, triangleIndex: i32): b3Triangle {
+	let triangle = b3GetHeightFieldTriangleFeatures(heightField, triangleIndex);
+
+	let quadIndex = triangleIndex >> 1;
+	let row = quadIndex / (heightField.columnCount - 1);
+	let column = quadIndex - row * (heightField.columnCount - 1);
+	let corners = b3GetHeightFieldCellCorners(heightField, row, column);
+
+	let odd = (triangleIndex & 1) != 0;
+	let flip = odd != (heightField.clockwise != 0);
+	triangle.vertices[0] = corners[odd ? 3 : 0];
+	triangle.vertices[1] = corners[flip ? 1 : 2];
+	triangle.vertices[2] = corners[flip ? 2 : 1];
+	return triangle;
+}
+
+// b3GetHeightFieldTriangle without the vertices
+export function b3GetHeightFieldTriangleFeatures(heightField: b3HeightFieldData, triangleIndex: i32): b3Triangle {
 	if (B3_ASSERT_ENABLED) B3_ASSERT(0 <= triangleIndex);
 	if (B3_ASSERT_ENABLED) B3_ASSERT(triangleIndex < 2 * (heightField.columnCount - 1) * (heightField.rowCount - 1));
 
 	let triangle: b3Triangle;
-	triangle.flags = <i32>heightField.flags[triangleIndex];
+	let flags = <i32>heightField.flags[triangleIndex];
 
 	let columnCount = heightField.columnCount;
 	let quadIndex = triangleIndex >> 1;
 	let row = quadIndex / (columnCount - 1);
-	let column = quadIndex - row * (columnCount - 1);
 
-	let index11 = row * columnCount + column;
+	// A grid row has one more vertex than cells
+	let index11 = quadIndex + row;
 	let index12 = index11 + 1;
-	let index21 = (row + 1) * columnCount + column;
-	let index22 = index21 + 1;
+	let index21 = index11 + columnCount;
 
-	let cellIndex = row * (columnCount - 1) + column;
+	if (B3_ASSERT_ENABLED) B3_ASSERT(heightField.materialIndices[quadIndex] != B3_HEIGHT_FIELD_HOLE);
 
-	if (B3_ASSERT_ENABLED) B3_ASSERT(quadIndex == cellIndex);
-	if (B3_ASSERT_ENABLED) B3_ASSERT(heightField.materialIndices[cellIndex] != B3_HEIGHT_FIELD_HOLE);
-
-	let corners = b3GetHeightFieldCellCorners(heightField, row, column);
-
-	if ((triangleIndex & 1) == 0) {
-		triangle.vertices[0] = corners[0];
-		triangle.vertices[1] = corners[2];
-		triangle.vertices[2] = corners[1];
-		triangle.i1 = index11;
-		triangle.i2 = index21;
-		triangle.i3 = index12;
-	} else {
-		triangle.vertices[0] = corners[3];
-		triangle.vertices[1] = corners[1];
-		triangle.vertices[2] = corners[2];
-		triangle.i1 = index22;
-		triangle.i2 = index12;
-		triangle.i3 = index21;
-	}
+	let odd = (triangleIndex & 1) != 0;
+	triangle.i1 = odd ? index21 + 1 : index11;
+	triangle.i2 = odd ? index12 : index21;
+	triangle.i3 = odd ? index21 : index12;
 
 	if (heightField.clockwise != 0) {
-		let tv = triangle.vertices[1];
-		triangle.vertices[1] = triangle.vertices[2];
-		triangle.vertices[2] = tv;
 		let ti = triangle.i2;
 		triangle.i2 = triangle.i3;
 		triangle.i3 = ti;
 
 		// Reversing winding swaps edge1 and edge3; edge2 (the diagonal) is preserved.
-		let flags = triangle.flags;
 		let edge1Bits = flags & (b3_concaveEdge1 | b3_inverseConcaveEdge1);
 		let edge3Bits = flags & (b3_concaveEdge3 | b3_inverseConcaveEdge3);
 		flags &= ~(b3_concaveEdge1 | b3_concaveEdge3 | b3_inverseConcaveEdge1 | b3_inverseConcaveEdge3);
 		flags |= edge1Bits << 2;
 		flags |= edge3Bits >> 2;
-		triangle.flags = flags;
 	}
 
+	triangle.flags = flags;
 	return triangle;
+}
+
+// The vertices of four triangles, each column set holding one vertex of all four, as b3GetHeightFieldTriangle gives them
+export function b3GetHeightFieldTrianglesL<T>(
+	hf: b3HeightFieldData,
+	i0: i32,
+	i1: i32,
+	i2: i32,
+	i3: i32,
+	a: ref b3ColumnsL<T>,
+	b: ref b3ColumnsL<T>,
+	c: ref b3ColumnsL<T>,
+): void {
+	let cellColumns = hf.columnCount - 1;
+	let row0 = (i0 >> 1) / cellColumns;
+	let row1 = (i1 >> 1) / cellColumns;
+	let row2 = (i2 >> 1) / cellColumns;
+	let row3 = (i3 >> 1) / cellColumns;
+	let index0 = (i0 >> 1) + row0;
+	let index1 = (i1 >> 1) + row1;
+	let index2 = (i2 >> 1) + row2;
+	let index3 = (i3 >> 1) + row3;
+
+	let one = b3SplatL<T>(1.0);
+	let row = b3SetL<T>(<f32>row0, <f32>row1, <f32>row2, <f32>row3);
+	let column = b3SetL<T>(
+		<f32>(index0 - row0 * hf.columnCount),
+		<f32>(index1 - row1 * hf.columnCount),
+		<f32>(index2 - row2 * hf.columnCount),
+		<f32>(index3 - row3 * hf.columnCount),
+	);
+
+	// An odd triangle starts from the far corner of its cell
+	let odd = b3SetL<T>(<f32>(i0 & 1), <f32>(i1 & 1), <f32>(i2 & 1), <f32>(i3 & 1));
+	let far = cellColumns + 2;
+	b3SetHeightFieldColumnsL<T>(
+		hf,
+		index0 + (i0 & 1) * far,
+		index1 + (i1 & 1) * far,
+		index2 + (i2 & 1) * far,
+		index3 + (i3 & 1) * far,
+		b3AddL(column, odd),
+		b3AddL(row, odd),
+		a,
+	);
+
+	// The other two share the diagonal, one a column on and one a row on
+	let flip = hf.clockwise != 0 ? 1 : 0;
+	let along = hf.clockwise != 0 ? b3SubL(one, odd) : odd;
+	let across = b3SubL(one, along);
+	b3SetHeightFieldColumnsL<T>(
+		hf,
+		index0 + 1 + ((i0 & 1) ^ flip ^ 1) * cellColumns,
+		index1 + 1 + ((i1 & 1) ^ flip ^ 1) * cellColumns,
+		index2 + 1 + ((i2 & 1) ^ flip ^ 1) * cellColumns,
+		index3 + 1 + ((i3 & 1) ^ flip ^ 1) * cellColumns,
+		b3AddL(column, along),
+		b3AddL(row, across),
+		b,
+	);
+	b3SetHeightFieldColumnsL<T>(
+		hf,
+		index0 + 1 + ((i0 & 1) ^ flip) * cellColumns,
+		index1 + 1 + ((i1 & 1) ^ flip) * cellColumns,
+		index2 + 1 + ((i2 & 1) ^ flip) * cellColumns,
+		index3 + 1 + ((i3 & 1) ^ flip) * cellColumns,
+		b3AddL(column, across),
+		b3AddL(row, along),
+		c,
+	);
+}
+
+@inline function b3SetHeightFieldColumnsL<T>(
+	hf: b3HeightFieldData,
+	index0: i32,
+	index1: i32,
+	index2: i32,
+	index3: i32,
+	column: T,
+	row: T,
+	v: ref b3ColumnsL<T>,
+): void {
+	let heights = hf.compressedHeights;
+	let height = b3SetL<T>(<f32>heights[index0], <f32>heights[index1], <f32>heights[index2], <f32>heights[index3]);
+	height = b3AddL(b3SplatL<T>(hf.minHeight), b3MulL(b3SplatL<T>(hf.heightScale), height));
+	v.c0 = b3MulL(b3SplatL<T>(hf.scale.x), column);
+	v.c1 = b3MulL(b3SplatL<T>(hf.scale.y), height);
+	v.c2 = b3MulL(b3SplatL<T>(hf.scale.z), row);
 }
 
 export function b3GetHeightFieldMaterial(heightField: b3HeightFieldData, triangleIndex: i32): i32 {
@@ -1147,6 +1231,10 @@ export function b3QueryHeightFieldVisitor<V>(heightField: b3HeightFieldData, bou
 	let maxCol = b3FloatToIntSat(Mathf.floor(bounds.upperBound.x / scale.x));
 
 	let materialIndices = heightField.materialIndices;
+	let cellColumns = heightField.columnCount - 1;
+	let minHeight = heightField.minHeight;
+	let heightScale = heightField.heightScale;
+	let heights = heightField.compressedHeights;
 
 	// Outer loop on rows and inner loop on columns so that triangle indices
 	// increase monotonically.
@@ -1155,30 +1243,41 @@ export function b3QueryHeightFieldVisitor<V>(heightField: b3HeightFieldData, bou
 			continue;
 		}
 
+		let z1 = scale.z * <f32>row;
+		let z2 = scale.z * <f32>(row + 1);
 		for (let column = minCol; column <= maxCol; ++column) {
 			if (column < 0 || heightField.columnCount - 1 <= column) {
 				continue;
 			}
 
-			let cellIndex = row * (heightField.columnCount - 1) + column;
+			let cellIndex = row * cellColumns + column;
 			let material = materialIndices[cellIndex];
 			if (material == B3_HEIGHT_FIELD_HOLE) {
 				continue;
 			}
 
-			let corners = b3GetHeightFieldCellCorners(heightField, row, column);
-			let point11 = corners[0];
-			let point12 = corners[1];
-			let point21 = corners[2];
-			let point22 = corners[3];
+			let index11 = cellIndex + row;
+			let height11 = scale.y * (minHeight + heightScale * <f32>heights[index11]);
+			let height12 = scale.y * (minHeight + heightScale * <f32>heights[index11 + 1]);
+			let height21 = scale.y * (minHeight + heightScale * <f32>heights[index11 + cellColumns + 1]);
+			let height22 = scale.y * (minHeight + heightScale * <f32>heights[index11 + cellColumns + 2]);
+			let x1 = scale.x * <f32>column;
+			let x2 = scale.x * <f32>(column + 1);
 
 			// I know the min/max x and z values, but not the min/max heights.
-			// This could be done with no branching in SIMD.
-			let cellBound = b3AABB(b3Min(b3Min(point11, point12), b3Min(point21, point22)), b3Max(b3Max(point11, point12), b3Max(point21, point22)));
+			let lowerY = b3MinFloat(b3MinFloat(height11, height12), b3MinFloat(height21, height22));
+			let upperY = b3MaxFloat(b3MaxFloat(height11, height12), b3MaxFloat(height21, height22));
+			let cellBound = b3AABB(
+				b3Vec3(b3MinFloat(x1, x2), lowerY, b3MinFloat(z1, z2)),
+				b3Vec3(b3MaxFloat(x1, x2), upperY, b3MaxFloat(z1, z2)),
+			);
 
 			if (b3AABB_Overlaps(bounds, cellBound)) {
-				let quadIndex = row * (heightField.columnCount - 1) + column;
-				let triangleIndex = 2 * quadIndex;
+				let point11 = b3Vec3(x1, height11, z1);
+				let point12 = b3Vec3(x2, height12, z1);
+				let point21 = b3Vec3(x1, height21, z2);
+				let point22 = b3Vec3(x2, height22, z2);
+				let triangleIndex = 2 * cellIndex;
 
 				if (heightField.clockwise != 0) {
 					b3VisitMeshTriangle<V>(fcn, point11, point12, point21, triangleIndex);

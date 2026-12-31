@@ -122,7 +122,7 @@ import {
 import { b3CTZ32 } from "./ctz";
 import { Q_LOOP, Q_STACK_SIZE } from "./qsort";
 import { B3_MESH_STACK_SIZE, b3QueryMeshVisitor, b3VertexAddress } from "./mesh";
-import { b3GetHeightFieldTriangle, b3QueryHeightFieldVisitor } from "./height_field";
+import { b3GetHeightFieldTriangle, b3GetHeightFieldTriangleFeatures, b3GetHeightFieldTrianglesL, b3QueryHeightFieldVisitor } from "./height_field";
 import { b3CollideTriangleAndCapsule, b3CollideTriangleAndHull, b3CollideTriangleAndSphere } from "./triangle_manifold";
 
 const B3_MAX_POINTS_PER_TRIANGLE: i32 = 32;
@@ -830,13 +830,7 @@ function b3PrefilterTriangles(
 				}
 			} else {
 				if (B3_ASSERT_ENABLED) B3_ASSERT(shapeA.type == b3_heightShape);
-				let t0 = b3GetHeightFieldTriangle(shapeA.heightField!, i0);
-				let t1 = b3GetHeightFieldTriangle(shapeA.heightField!, i1);
-				let t2 = b3GetHeightFieldTriangle(shapeA.heightField!, i2);
-				let t3 = b3GetHeightFieldTriangle(shapeA.heightField!, i3);
-				a = b3ColumnsOfL<v128>(t0.vertices[0], t1.vertices[0], t2.vertices[0], t3.vertices[0]);
-				b = b3ColumnsOfL<v128>(t0.vertices[1], t1.vertices[1], t2.vertices[1], t3.vertices[1]);
-				c = b3ColumnsOfL<v128>(t0.vertices[2], t1.vertices[2], t2.vertices[2], t3.vertices[2]);
+				b3GetHeightFieldTrianglesL<v128>(shapeA.heightField!, i0, i1, i2, i3, a, b, c);
 			}
 
 			let v0x = b3TransformRowL<v128>(cxx.x, cyx.x, czx.x, px.x, a);
@@ -980,14 +974,6 @@ function b3PrefilterTriangles(
 		b3MulL(scale, b3LoadVec3L<T>(b3VertexAddress(vertices, i2))),
 		b3MulL(scale, b3LoadVec3L<T>(b3VertexAddress(vertices, i3))),
 	);
-}
-
-@inline function b3ColumnsOfL<T>(a: b3Vec3, b: b3Vec3, c: b3Vec3, d: b3Vec3): b3ColumnsL<T> {
-	let v: b3ColumnsL<T>;
-	v.c0 = b3SetL<T>(a.x, b.x, c.x, d.x);
-	v.c1 = b3SetL<T>(a.y, b.y, c.y, d.y);
-	v.c2 = b3SetL<T>(a.z, b.z, c.z, d.z);
-	return v;
 }
 
 // b3StoreW4 of a v128 row into the lane scratch, which has room for three rows
@@ -1134,7 +1120,7 @@ export function b3ComputeMeshManifoldsAt(
 			triangle = b3GetMeshTriangleFeatures(shapeA.mesh!, triangleIndex);
 		} else {
 			if (B3_ASSERT_ENABLED) B3_ASSERT(shapeA.type == b3_heightShape);
-			triangle = b3GetHeightFieldTriangle(shapeA.heightField!, triangleIndex);
+			triangle = b3GetHeightFieldTriangleFeatures(shapeA.heightField!, triangleIndex);
 		}
 
 		// C writes through a pointer into the growable cache array; copy out and store back

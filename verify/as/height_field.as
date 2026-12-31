@@ -24,12 +24,14 @@ import {
 	b3CreateWave,
 	b3GetHeightFieldMaterial,
 	b3GetHeightFieldTriangle,
+	b3GetHeightFieldTrianglesL,
 	b3OverlapHeightField,
 	b3QueryHeightField,
 	b3RayCastHeightField,
 	b3ShapeCastHeightField,
 } from "../../lib/height_field";
 import { b3GetHeightFieldTriangleCount } from "../../lib/shape";
+import { b3ColumnsL, b3StoreL } from "../../lib/simd";
 
 export { frameBoundary } from "./common";
 
@@ -138,6 +140,52 @@ function printHeightField(hf: b3HeightFieldData): void {
 		vi32(b3GetHeightFieldMaterial(hf, i));
 		vend();
 	}
+
+	if (ASC_FEATURE_SIMD) {
+		checkTriangleLanes<v128>(hf);
+	}
+}
+
+// Four triangles at once give the vertices they give one by one; a difference prints a line C does not
+function checkTriangleLanes<T>(hf: b3HeightFieldData): void {
+	let count = b3GetHeightFieldTriangleCount(hf);
+	for (let i = 0; i < count; ++i) {
+		let i1 = (7 * i + 1) % count;
+		let i2 = (3 * i + 2) % count;
+		let i3 = count - 1 - i;
+		let a: b3ColumnsL<T>;
+		let b: b3ColumnsL<T>;
+		let c: b3ColumnsL<T>;
+		b3GetHeightFieldTrianglesL<T>(hf, i, i1, i2, i3, a, b, c);
+		checkLane<T>(hf, i, 0, a, b, c);
+		checkLane<T>(hf, i1, 1, a, b, c);
+		checkLane<T>(hf, i2, 2, a, b, c);
+		checkLane<T>(hf, i3, 3, a, b, c);
+	}
+}
+
+function checkLane<T>(hf: b3HeightFieldData, triangleIndex: i32, lane: i32, a: b3ColumnsL<T>, b: b3ColumnsL<T>, c: b3ColumnsL<T>): void {
+	if (hf.materialIndices[triangleIndex >> 1] == B3_HEIGHT_FIELD_HOLE) {
+		return;
+	}
+	let t = b3GetHeightFieldTriangle(hf, triangleIndex);
+	if (sameVertex<T>(t.vertices[0], a, lane) && sameVertex<T>(t.vertices[1], b, lane) && sameVertex<T>(t.vertices[2], c, lane)) {
+		return;
+	}
+	vtag("lanes");
+	vi32(triangleIndex);
+	vend();
+}
+
+const s_lanes = new StaticArray<f32>(4);
+
+function sameBits<T>(value: f32, column: T, lane: i32): bool {
+	b3StoreL<T>(changetype<usize>(s_lanes), column);
+	return reinterpret<i32>(value) == reinterpret<i32>(s_lanes[lane]);
+}
+
+function sameVertex<T>(p: b3Vec3, v: b3ColumnsL<T>, lane: i32): bool {
+	return sameBits<T>(p.x, v.c0, lane) && sameBits<T>(p.y, v.c1, lane) && sameBits<T>(p.z, v.c2, lane);
 }
 
 const MAX_FIELDS = 64;

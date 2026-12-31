@@ -22,11 +22,11 @@ Script thread cycles per step, ours over native. The two right columns are media
 | card_house | 1.15 | 1.06 | 1.05 |
 | mesh_drop | 1.15 | 1.03 | 0.98 |
 | many_bodies | 1.04 | 0.88 | 0.86 |
-| heightfield | 1.14 | 1.06 | 1.04 |
+| heightfield | 1.14 | 1.06 | 0.99 |
 | bullets | 1.30 | 1.26 | 1.21 |
 
 Measured 2026-12-27 with other work running, so read differences under 5% as noise. The middle column is 96a0342.
-Rain and chains were timed again after the joint prepare below.
+Rain and chains were timed again after the joint prepare below, and heightfield on 2026-12-31 after its triangle fetch.
 mesh_drop depends on the steps timed: 0.85 over the first 60 and about 1.0 over 100, once the pile has formed. Steps timed: large_pyramid and joint_grid
 60, many_bodies 40, village 80, plank_pile and mesh_drop 100, rain 150, the rest 300.
 
@@ -83,12 +83,17 @@ Collide in instructions per step, ours over native:
 |---|---|---|
 | mesh_drop | 1.31 | 1.05 |
 | village | 1.52 | 1.23 |
-| heightfield | 1.35 | 1.23 |
+| heightfield | 1.35 | 1.11 |
 | capsule_mesh | 1.18 | 1.11 |
 | card_house | 1.19 | 1.05 |
 | rain | 1.25 | 1.20 |
 | chains | 1.22 | 1.17 |
 | large_pyramid, many_bodies | 0.54 | 0.54 |
+
+- Height field triangles are fetched four at a time for the box test, and the loop over the ones that pass reads only
+  their edges and flags, as meshes already did. The query tests a cell's box before it builds the corners. Thousands of
+  instructions per step on heightfield, native, before and now: box test 16.5, 29.8, 13. Fetch 8.7, 17, 8. Query 6.3,
+  9.7, 6.5. Colliding a triangle was already level.
 
 ## Tried and dropped
 
