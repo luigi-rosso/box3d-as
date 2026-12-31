@@ -153,8 +153,7 @@ class b3ConvexScratch {
 	edgeManifold: b3LocalManifold = new b3LocalManifold();
 	edgePoint: StaticArray<b3LocalManifoldPoint> = new StaticArray<b3LocalManifoldPoint>(1);
 	distanceInput: b3DistanceInput = new b3DistanceInput();
-	// The proxies own their points, since parallel code may not point a proxy at a hull's
-	distancePointsA: StaticArray<b3Vec3> = new StaticArray<b3Vec3>(B3_MAX_HULL_VERTICES);
+	// The hull itself goes to b3ShapeDistance, since parallel code may not point a proxy at its points
 	distancePointsB: StaticArray<b3Vec3> = new StaticArray<b3Vec3>(2);
 
 	// The C stack arrays of the separating axis test
@@ -192,7 +191,6 @@ class b3ConvexScratch {
 
 	constructor() {
 		this.edgeManifold.points = this.edgePoint;
-		this.distanceInput.proxyA.points = this.distancePointsA;
 		this.distanceInput.proxyB.points = this.distancePointsB;
 	}
 }
@@ -207,34 +205,6 @@ function b3MakeConvexScratch(): StaticArray<b3ConvexScratch> {
 
 // One per worker, and each part uses its worker's
 @parallel.shared const s_convexScratch = b3MakeConvexScratch();
-
-function b3CopyHullPoints(dst: StaticArray<b3Vec3>, hull: b3HullData): void {
-	let points = b3GetHullPoints(hull);
-	let count = hull.vertexCount;
-	if (ASC_FEATURE_SIMD) {
-		if (count >= 4) {
-			b3CopyHullPointsWide(dst, points, count);
-			return;
-		}
-	}
-	for (let i = 0; i < count; ++i) {
-		dst[i] = points[i];
-	}
-}
-
-@unchecked
-function b3CopyHullPointsWide(dst: StaticArray<b3Vec3>, points: StaticArray<b3Vec3>, count: i32): void {
-	if (B3_ASSERT_ENABLED) B3_ASSERT(count <= dst.length && count <= points.length);
-	if (ASC_FEATURE_SIMD) {
-		let to = changetype<usize>(dst);
-		let from = changetype<usize>(points);
-		let last = <usize>count * sizeof<b3Vec3>() - 16;
-		for (let at: usize = 0; at < last; at += 16) {
-			v128.store(to + at, v128.load(from + at));
-		}
-		v128.store(to + last, v128.load(from + last));
-	}
-}
 
 function b3ClipSegment(segment: StaticArray<b3ClipVertex>, plane: b3Plane): i32 {
 	let vertexCount = 0;
@@ -524,7 +494,6 @@ export function b3CollideHullAndSphere(
 	// Work in shapeA coordinates
 
 	let distanceInput = scratch.distanceInput;
-	b3CopyHullPoints(scratch.distancePointsA, hullA);
 	distanceInput.proxyA.count = hullA.vertexCount;
 	distanceInput.proxyA.radius = 0.0;
 	scratch.distancePointsB[0] = center;
@@ -537,7 +506,7 @@ export function b3CollideHullAndSphere(
 	let radiusB = sphereB.radius;
 	let radius = radiusA + radiusB;
 
-	let distanceOutput = b3ShapeDistance(distanceInput, cache, null, 0, workerIndex);
+	let distanceOutput = b3ShapeDistance(distanceInput, cache, null, 0, workerIndex, hullA);
 
 	if (distanceOutput.distance > radius + speculativeDistance) {
 		// We found a separating axis
@@ -878,7 +847,6 @@ export function b3CollideHullAndCapsule(
 
 	// Work in shapeA coordinates
 	let distanceInput = scratch.distanceInput;
-	b3CopyHullPoints(scratch.distancePointsA, hullA);
 	distanceInput.proxyA.count = hullA.vertexCount;
 	distanceInput.proxyA.radius = 0.0;
 	scratch.distancePointsB[0] = capsuleB.center1;
@@ -888,7 +856,7 @@ export function b3CollideHullAndCapsule(
 	distanceInput.transform = transformBtoA;
 	distanceInput.useRadii = false;
 
-	let distanceOutput = b3ShapeDistance(distanceInput, cache, null, 0, workerIndex);
+	let distanceOutput = b3ShapeDistance(distanceInput, cache, null, 0, workerIndex, hullA);
 	let speculativeDistance = B3_SPECULATIVE_DISTANCE();
 
 	if (distanceOutput.distance > capsuleB.radius + speculativeDistance) {

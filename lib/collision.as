@@ -523,7 +523,7 @@ export const B3_HULL_DATA_SIZE: i32 = 152;
 
 // b3GetHullSoaStride from src/hull.h
 @inline
-function b3HullSoaStride(count: i32): i32 {
+export function b3HullSoaStride(count: i32): i32 {
 	return (count + 7) & ~7;
 }
 

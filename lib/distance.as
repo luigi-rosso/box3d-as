@@ -45,6 +45,8 @@ import {
 	b3DistanceOutput,
 	b3ShapeCastPairInput,
 	b3ShapeProxy,
+	b3HullData,
+	b3HullSoaStride,
 	b3Simplex,
 	b3SimplexCache,
 	b3SimplexVertex,
@@ -61,7 +63,10 @@ import {
 const B3_MAX_SIMPLEX_VERTICES: i32 = 4;
 const B3_MAX_GJK_ITERATIONS: i32 = 32;
 
-export function b3GetProxySupport(proxy: b3ShapeProxy, axis: b3Vec3): i32 {
+@inline export function b3GetProxySupport(proxy: b3ShapeProxy, axis: b3Vec3): i32 {
+	if (proxy.count == 2) {
+		return b3Dot(axis, b3Sub(proxy.points[1], proxy.points[0])) > 0.0 ? 1 : 0;
+	}
 	return b3GetPointSupport(proxy.points, proxy.count, axis);
 }
 
@@ -127,6 +132,39 @@ function b3GetPointSupportWide(points: StaticArray<b3Vec3>, count: i32, axis: b3
 		return b3LaneI32L<v128>(bestIndex, b3FirstMaxLane<v128>(best, bestIndex));
 	}
 	return 0;
+}
+
+// b3GetPointSupport of a hull's points, from soaVertices. The padding is the first point, which never beats itself.
+@unchecked
+function b3GetHullPointSupport(hull: b3HullData, axis: b3Vec3): i32 {
+	if (ASC_FEATURE_SIMD) {
+		let soaPoints = changetype<usize>(hull.soaVertices);
+		let axisX = f32x4.splat(axis.x);
+		let axisY = f32x4.splat(axis.y);
+		let axisZ = f32x4.splat(axis.z);
+		let stride = <usize>b3HullSoaStride(hull.vertexCount) * 4;
+		let originX = f32x4.splat(load<f32>(soaPoints));
+		let originY = f32x4.splat(load<f32>(soaPoints + stride));
+		let originZ = f32x4.splat(load<f32>(soaPoints + 2 * stride));
+		let best = f32x4.splat(0.0);
+		let bestIndex = i32x4.splat(0);
+		let indices = i32x4.replace_lane(i32x4.replace_lane(i32x4.replace_lane(i32x4.splat(0), 1, 1), 2, 2), 3, 3);
+
+		for (let p = soaPoints; p < soaPoints + stride; p += 16) {
+			let x = f32x4.mul(axisX, f32x4.sub(v128.load(p), originX));
+			let y = f32x4.mul(axisY, f32x4.sub(v128.load(p + stride), originY));
+			let z = f32x4.mul(axisZ, f32x4.sub(v128.load(p + 2 * stride), originZ));
+			let projection = f32x4.add(f32x4.add(x, y), z);
+
+			let better = f32x4.gt(projection, best);
+			best = v128.bitselect(projection, best, better);
+			bestIndex = v128.bitselect(indices, bestIndex, better);
+			indices = i32x4.add(indices, i32x4.splat(4));
+		}
+
+		return b3LaneI32L<v128>(bestIndex, b3FirstMaxLane<v128>(best, bestIndex));
+	}
+	return b3GetPointSupport(hull.points, hull.vertexCount, axis);
 }
 
 function b3BarycentricCoordsEdge(a: b3Vec3, b: b3Vec3): FixedArray<f32, 3> {
@@ -734,8 +772,8 @@ function b3CopyGJKSimplex(dst: i32, src: i32): void {
 
 // Checked accesses for b3ShapeDistance, which is otherwise unchecked: the cached indices and the
 // debug simplex capacity come from the caller and are only asserted in C
-function b3GetProxyPoint(proxy: b3ShapeProxy, index: i32): b3Vec3 {
-	return proxy.points[index];
+function b3GetProxyPoint(points: StaticArray<b3Vec3>, index: i32): b3Vec3 {
+	return points[index];
 }
 
 function b3RecordSimplex(simplexes: StaticArray<b3Simplex>, index: i32, simplex: ref b3Simplex): void {
@@ -753,6 +791,7 @@ export function b3ShapeDistance(
 	simplexes: StaticArray<b3Simplex>? = null,
 	simplexCapacity: i32 = 0,
 	workerIndex: i32 = 0,
+	hullA: b3HullData? = null,
 ): b3DistanceOutput {
 	// The query runs in frame A using the relative pose of B in A.
 	let xf = input.transform;
@@ -763,6 +802,7 @@ export function b3ShapeDistance(
 
 	let proxyA = input.proxyA;
 	let proxyB = input.proxyB;
+	let pointsA = hullA != null ? hullA.points : proxyA.points;
 
 	// Compute initial simplex from cache
 	if (B3_ASSERT_ENABLED) B3_ASSERT(cache.count <= <u16>B3_MAX_SIMPLEX_VERTICES);
@@ -783,8 +823,8 @@ export function b3ShapeDistance(
 		if (B3_ASSERT_ENABLED) B3_ASSERT(0 <= index1 && index1 < proxyA.count);
 		if (B3_ASSERT_ENABLED) B3_ASSERT(0 <= index2 && index2 < proxyB.count);
 
-		let vertex1 = b3GetProxyPoint(proxyA, index1);
-		let vertex2 = b3Add(b3MulMV(m, b3GetProxyPoint(proxyB, index2)), xf.p);
+		let vertex1 = b3GetProxyPoint(pointsA, index1);
+		let vertex2 = b3Add(b3MulMV(m, b3GetProxyPoint(proxyB.points, index2)), xf.p);
 
 		simplex.vertices[i].indexA = index1;
 		simplex.vertices[i].indexB = index2;
@@ -809,8 +849,8 @@ export function b3ShapeDistance(
 
 	// If the cache is invalid or empty
 	if (simplex.count == 0) {
-		let vertex1 = b3GetProxyPoint(proxyA, 0);
-		let vertex2 = b3Add(b3MulMV(m, b3GetProxyPoint(proxyB, 0)), xf.p);
+		let vertex1 = b3GetProxyPoint(pointsA, 0);
+		let vertex2 = b3Add(b3MulMV(m, b3GetProxyPoint(proxyB.points, 0)), xf.p);
 
 		simplex.count = 1;
 		simplex.vertices[0].indexA = 0;
@@ -1001,13 +1041,9 @@ export function b3ShapeDistance(
 
 		// Get new support points
 		let searchDirection1 = searchDirection;
-		let indexA = b3GetProxySupport(proxyA, b3Neg(searchDirection1));
-		let supportA = proxyA.points[indexA];
+		let axisA = b3Neg(searchDirection1);
+		let indexA = hullA != null ? b3GetHullPointSupport(hullA, axisA) : b3GetProxySupport(proxyA, axisA);
 		let indexB = proxyB.count == 1 ? 0 : b3GetProxySupport(proxyB, b3MulMV(mt, searchDirection));
-		let supportB = b3Add(b3MulMV(m, proxyB.points[indexB]), xf.p);
-
-		// Save current simplex and add new vertex - this can fail if we detect cycling
-		b3CopyGJKSimplex(gjkBase + B3_GJK_BACKUP, gjkBase + B3_GJK_SIMPLEX);
 
 		// Check for duplicate support points. This is the main termination criteria.
 		let duplicate = false;
@@ -1022,6 +1058,11 @@ export function b3ShapeDistance(
 			break;
 		}
 
+		// Save current simplex and add new vertex - this can fail if we detect cycling
+		b3CopyGJKSimplex(gjkBase + B3_GJK_BACKUP, gjkBase + B3_GJK_SIMPLEX);
+
+		let supportA = pointsA[indexA];
+		let supportB = b3Add(b3MulMV(m, proxyB.points[indexB]), xf.p);
 		let count = simplex.count;
 		simplex.vertices[count].indexA = indexA;
 		simplex.vertices[count].indexB = indexB;

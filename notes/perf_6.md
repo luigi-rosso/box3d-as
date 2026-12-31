@@ -100,6 +100,9 @@ Collide in instructions per step, ours over native:
   places two leaves without a stack item, and copies nodes by address. Thousands of instructions per step on village,
   native, before and now: cross pairs 922, 1396, 966. Rebuild 1947, 2371, 1857. Gather moved siblings 55, 107, 62.
 
+- The distance search gets the hull itself and finds support points in the x, y and z rows hulls already keep. The points
+  are no longer copied for each query. The simplex is backed up only when a new vertex is added to it.
+
 ## Tried and dropped
 
 - Caching each contact point's Jacobian: push and relax got 8 to 10% faster, prepare, warm start and store got slower.
@@ -121,7 +124,8 @@ Collide in instructions per step, ours over native:
 - Groups keep their place only while the colors before them keep their size. Village keeps 9% of its groups where 37%
   are fully recycled, mesh_drop none of 32%. Prepare is under 3% of the step there in the timed windows.
 - Joint and contact prepare takes 1.2 times native's instructions on rain and 1.4 times on chains, down from 2.0.
-- Collide in village: a hull against a sphere takes 1,450 instructions to native's 1,150, and against a capsule 2,450
-  to 2,130. Most of it is the distance search. The gap is about 1% of the step.
+- Collide in village: a hull against a sphere takes 1,255 instructions to native's 1,140, and against a capsule 2,160
+  to 2,110. Collide as a whole takes 1.05 times native's, down from 1.09, but its cycles moved by under 1%. Shape cast
+  queries take 1% more.
 - Pairs in instructions, ours over native, before and now: village 1.28 to 0.99, mesh_drop 1.13 to 0.93, joint_grid 1.30
   to 1.00, large_pyramid 1.12 to 0.98, rain 1.21 to 1.08. In cycles now: 0.99, 0.94 and 0.87 on the first three.
