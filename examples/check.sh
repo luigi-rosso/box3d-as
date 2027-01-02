@@ -11,7 +11,7 @@ log=$(mktemp)
 trap 'rm -rf "$project" "$log"' EXIT
 
 mkdir -p "$project/examples"
-rsync -a "$here/../lib/" "$project/lib/"
+rsync -a --exclude=scene.rml "$here/../lib/" "$project/lib/"
 cp "$here"/*.as "$project/examples/"
 cat > "$project/rive.yaml" << 'EOF'
 name: box3d_examples

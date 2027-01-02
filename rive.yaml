@@ -2,6 +2,11 @@ name: box3d_demo
 main: Box3D
 scripting: wasm
 exclude:
+  - lib/scene.rml
+  - lib/rive.yaml
+  - lib/README.md
+  - lib/LICENSE.md
+  - lib/pyramid_example.as
   - demo/gen
   - verify
   - bench

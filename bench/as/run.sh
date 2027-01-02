@@ -19,7 +19,7 @@ INTERP_SCENES=${INTERP_SCENES:-pyramid:200:0}
 CACHE=${RIVE_AOT_CACHE_DIR:-$HERE/out/aotcache}
 mkdir -p "$HERE/out" "$CACHE"
 LOG="$HERE/out/session_$(date +%Y%m%d_%H%M%S).log"
-rsync -a --delete "$HERE/../../lib/" "$HERE/lib/"
+rsync -a --delete --exclude=scene.rml "$HERE/../../lib/" "$HERE/lib/"
 mkdir -p "$HERE/scenes" && sed "s|\"../../lib/|\"../lib/|" "$HERE/../../verify/scenes/scenes.as" > "$HERE/scenes/scenes.as"
 # The scalar artifact bakes from a copy of the project with wasmSimd: off, outside it so the CLI does not
 # compile the copy as part of the project; one per worktree. WASM_SIMD=off runs every scene on it.
