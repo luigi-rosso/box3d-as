@@ -1727,7 +1727,9 @@ function b3PartitionMid(leaves: usize, below: StaticArray<u64>, count: i32): i32
 		}
 	}
 	for (; i < count; ++i) {
-		bits |= <u64>(load<f32>(p) < pivot ? 1 : 0) << <u64>i;
+		if (load<f32>(p) < pivot) {
+			bits |= (<u64>1) << <u64>i;
+		}
 		p += sizeof<b3RebuildLeaf>();
 	}
 	return bits;

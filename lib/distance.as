@@ -150,7 +150,7 @@ function b3GetHullPointSupport(hull: b3HullData, axis: b3Vec3): i32 {
 		let bestIndex = i32x4.splat(0);
 		let indices = i32x4.replace_lane(i32x4.replace_lane(i32x4.replace_lane(i32x4.splat(0), 1, 1), 2, 2), 3, 3);
 
-		for (let p = soaPoints; p < soaPoints + stride; p += 16) {
+		for (let p = soaPoints; p < <usize>(soaPoints + stride); p = <usize>(p + 16)) {
 			let x = f32x4.mul(axisX, f32x4.sub(v128.load(p), originX));
 			let y = f32x4.mul(axisY, f32x4.sub(v128.load(p + stride), originY));
 			let z = f32x4.mul(axisZ, f32x4.sub(v128.load(p + 2 * stride), originZ));

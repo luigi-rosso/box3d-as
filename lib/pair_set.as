@@ -47,10 +47,10 @@ export class b3PairSet {
 	let end = row + <usize>load<i32>(row + ROW_COUNT) * 4;
 	if (ASC_FEATURE_SIMD) {
 		let wanted = i32x4.splat(<i32>partner);
-		for (let p = row; p < end; p += 16) {
+		for (let p = row; p < <usize>end; p = <usize>(p + 16)) {
 			// The last vector also holds the counts, which are masked out
 			let same = i32x4.eq(v128.load(p), wanted);
-			if (p == row + ROW_COUNT - 8) {
+			if (p == <usize>(row + ROW_COUNT - 8)) {
 				same = i32x4.replace_lane(i32x4.replace_lane(same, 2, 0), 3, 0);
 			}
 			if (v128.any_true(same)) {
@@ -59,7 +59,7 @@ export class b3PairSet {
 		}
 		return false;
 	}
-	for (let p = row; p < end; p += 4) {
+	for (let p = row; p < <usize>end; p = <usize>(p + 4)) {
 		if (load<u32>(p) == partner) {
 			return true;
 		}

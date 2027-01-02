@@ -404,7 +404,7 @@ function b3QueryCompoundPairs<T>(context: b3PairContext, nodes: usize, lower: b3
 	let pair = (rootFlags & B3_LEAF_NODE) != 0 ? b3NodeAt(nodes, B3_ROOT_NODE) : b3ChildPairAt(nodes, rootFlags);
 
 	while (true) {
-		for (let node = pair; node <= pair + sizeof<b3TreeNode>(); node += sizeof<b3TreeNode>()) {
+		for (let node = pair; node <= <usize>(pair + sizeof<b3TreeNode>()); node = <usize>(node + sizeof<b3TreeNode>())) {
 			if (b3BoxOverlapsNodeL<T>(boxLower, boxUpper, lower, upper, node) == false) {
 				continue;
 			}
